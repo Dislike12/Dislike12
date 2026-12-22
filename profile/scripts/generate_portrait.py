@@ -9,11 +9,12 @@ What it does:
     contrast with OpenCV, samples the photo into LED cells, maps each cell to
     a royal-purple / lavender / champagne-gold palette and draws circular LEDs
     with Pillow. No face is reconstructed, replaced or reshaped.
-  * Shirt halftone: the white shirt uses a seamless LED cell (full-cell tone
-    fill with a slightly brighter LED dot) so the dark backdrop no longer shows
-    through as horizontal and vertical grid lines. A mask derived from the
-    photo limits the change to the shirt; face, hair, hands, trophy and
-    backdrop keep the exact original rendering.
+  * Localized tonal balance: photo-derived masks isolate the shirt, neck,
+    hands and trophy. Each mask applies its own tone curve (offset, gain and
+    highlight knee) and colour grade: the shirt becomes muted lavender/violet,
+    the neck keeps midtone depth, the hands keep highlight/shadow detail and
+    the trophy uses a silver-lavender palette with readable lettering. The
+    face, hair, beard, backdrop and composition keep the exact base pixels.
   * Award: crops the photographed Best Solution trophy, applies a mild
     contrast lift and saves a clean PNG for the achievement card.
 
@@ -44,6 +45,8 @@ OUT_W, OUT_H = CFG["size"]
 SS = 2  # supersampling factor for smooth LED edges
 
 # Champagne gold -> lavender -> royal purple -> deep indigo, mapped from tone.
+# The face is capped at 0.82 (lavender/ivory only); graded regions stay below
+# 0.81, so gold is never reached there and gold stops are kept intact.
 STOPS = [
     (0.00, (18, 8, 44)),
     (0.10, (34, 16, 72)),
@@ -54,6 +57,20 @@ STOPS = [
     (0.81, (217, 200, 250)),
     (0.89, (232, 189, 98)),
     (1.00, (245, 217, 149)),
+]
+
+# Silver-purple trophy palette: keeps the cup, plate and lettering readable
+# and stays in lavender / silver tones with a restrained champagne top.
+TROPHY_STOPS = [
+    (0.00, (18, 8, 44)),
+    (0.12, (40, 20, 82)),
+    (0.26, (68, 42, 128)),
+    (0.42, (104, 74, 172)),
+    (0.58, (142, 114, 208)),
+    (0.72, (178, 154, 228)),
+    (0.84, (208, 192, 238)),
+    (0.94, (230, 220, 244)),
+    (1.00, (242, 228, 208)),
 ]
 
 # Source-composition regions in normalized crop coordinates. They only choose
@@ -84,19 +101,49 @@ SHIRT_EXCLUDE = [
     [(0.134, 0.699), (0.341, 0.694), (0.404, 0.788), (0.330, 0.860), (0.139, 0.861), (0.069, 0.788)],
     [(0.103, 0.852), (0.478, 0.812), (0.532, 0.915), (0.407, 1.000), (0.115, 1.000), (0.084, 0.901)],
 ]
-# Shirt cells fill the full LED cell with the tone colour and draw a slightly
-# brighter circular LED on top, so folds stay smooth and no dark grid appears.
-SHIRT_SHINE = 1.16
+# Localized grading masks in normalized crop coordinates. They only choose
+# where a tonal curve applies; they never add, move or reshape pixels.
+NECK_POLY = [(0.435, 0.405), (0.615, 0.405), (0.610, 0.455), (0.585, 0.520),
+             (0.555, 0.575), (0.530, 0.600), (0.505, 0.565), (0.470, 0.505),
+             (0.445, 0.455)]
+THUMB_POLY = [(0.745, 0.730), (0.795, 0.730), (0.810, 0.775), (0.855, 0.790),
+              (0.888, 0.830), (0.880, 0.900), (0.840, 0.915), (0.780, 0.920),
+              (0.710, 0.905), (0.700, 0.860), (0.715, 0.815), (0.735, 0.800)]
+HOLD_POLY = [(0.085, 0.900), (0.160, 0.880), (0.390, 0.895), (0.405, 0.950),
+             (0.350, 1.000), (0.140, 1.000), (0.080, 0.950)]
+TROPHY_POLYS = [
+    [(0.190, 0.685), (0.375, 0.678), (0.430, 0.780), (0.360, 0.865),
+     (0.190, 0.868), (0.105, 0.780)],
+    [(0.130, 0.835), (0.450, 0.800), (0.475, 0.900), (0.410, 0.940),
+     (0.160, 0.960), (0.115, 0.875)],
+]
+
+# Tonal curves (offset, gain, knee, knee_scale): move a region into its target
+# tone band, keep local contrast (folds, seams, lettering) and compress only
+# the top highlights.
+NECK_CURVE = (0.12, 0.60, 0.48, 0.55)
+SHIRT_CURVE = (0.16, 0.59, 0.86, 0.60)
+HAND_CURVE = (0.22, 0.52, 0.62, 0.60)
+TROPHY_CURVE = (0.15, 0.63, 0.60, 0.48)
+
+# Shirt cells fill the full LED cell with a muted lavender tone colour and a
+# slightly brighter LED dot on top, so folds stay smooth without bright shine.
+SHIRT_SHINE = 1.06
 SHIRT_DOT = (0.335, 0.040)
-# The seamless shirt fill covers the dark gaps that used to lower its average
-# brightness, so a mild gain keeps the portrait's original overall contrast.
-SHIRT_GAIN = 0.74
+SHIRT_GAIN = 0.86
+# Hands and trophy fill only part of each cell (cover, colour gain) so their
+# halftone dots stay visible while shadows no longer crush to black.
+HAND_FILL = (0.62, 0.74)
+TROPHY_FILL = (0.82, 0.60)
+# Unmasked body cells (shirt fringes, shadows) keep their tone but compress
+# the very top so gold stays out of the portrait body.
+BODY_FALLBACK_KNEE = (0.70, 0.34)
 
 
-def palette(values: np.ndarray) -> np.ndarray:
+def palette(values: np.ndarray, stops=STOPS) -> np.ndarray:
     """Map tone (0..1) to LED colours without dithering."""
-    positions = np.array([p for p, _ in STOPS], dtype=np.float32)
-    colors = np.array([c for _, c in STOPS], dtype=np.float32)
+    positions = np.array([p for p, _ in stops], dtype=np.float32)
+    colors = np.array([c for _, c in stops], dtype=np.float32)
     result = np.empty(values.shape + (3,), dtype=np.uint8)
     for channel in range(3):
         result[..., channel] = np.interp(values, positions, colors[:, channel]).round().astype(np.uint8)
@@ -157,7 +204,7 @@ def sample_cells(luminance: np.ndarray, cols: int) -> np.ndarray:
     return np.clip(grid + 0.26 * (grid - base), 0.0, 1.0)
 
 
-def shirt_mask(crop_bgr: np.ndarray) -> np.ndarray:
+def shirt_mask(crop_bgr: np.ndarray, protect: bool = True) -> np.ndarray:
     """Return a 0/1 mask of the shirt in crop pixel coordinates."""
     h, w = crop_bgr.shape[:2]
     gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
@@ -168,13 +215,14 @@ def shirt_mask(crop_bgr: np.ndarray) -> np.ndarray:
         & (sat < SHIRT_RULES["sat_max"])
         & (yy > SHIRT_RULES["y_min"])
     ).astype(np.uint8)
-    exclude = np.zeros((h, w), dtype=np.uint8)
-    polys = [
-        np.round(np.array(poly, dtype=np.float32) * [w, h]).astype(np.int32)
-        for poly in SHIRT_EXCLUDE
-    ]
-    cv2.fillPoly(exclude, polys, 1)
-    mask[exclude == 1] = 0
+    if protect:
+        exclude = np.zeros((h, w), dtype=np.uint8)
+        polys = [
+            np.round(np.array(poly, dtype=np.float32) * [w, h]).astype(np.int32)
+            for poly in SHIRT_EXCLUDE
+        ]
+        cv2.fillPoly(exclude, polys, 1)
+        mask[exclude == 1] = 0
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((17, 17), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
@@ -194,6 +242,56 @@ def shirt_mask(crop_bgr: np.ndarray) -> np.ndarray:
     return keep.astype(np.float32)
 
 
+def curve_tone(tone: np.ndarray, curve: tuple[float, float, float, float]) -> np.ndarray:
+    """Apply an offset/gain curve with a soft highlight knee."""
+    offset, gain, knee, knee_scale = curve
+    t = offset + gain * tone
+    return np.clip(np.where(t > knee, knee + (t - knee) * knee_scale, t), 0.0, 1.0)
+
+
+def mask_on_grid(mask: np.ndarray, cols: int, rows: int) -> np.ndarray:
+    """Resize a crop-resolution mask to LED cells as soft 0..1 weights."""
+    return np.clip(cv2.resize(mask, (cols, rows), interpolation=cv2.INTER_AREA), 0.0, 1.0)
+
+
+def region_masks(crop_bgr: np.ndarray) -> dict[str, np.ndarray]:
+    """Build localized grading masks (shirt, neck, hands, trophy) from the photo."""
+    h, w = crop_bgr.shape[:2]
+    # Skin is warm (red above blue); shirt and trophy metal are neutral or cool.
+    warm = crop_bgr[..., 2].astype(np.int32) - crop_bgr[..., 0].astype(np.int32)
+
+    def poly(points: list[tuple[float, float]]) -> np.ndarray:
+        m = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(m, [np.round(np.array(points, np.float32) * [w, h]).astype(np.int32)], 1)
+        return m
+
+    neck = (poly(NECK_POLY) > 0) & (warm > 2)
+    thumb = (poly(THUMB_POLY) > 0) & (warm > 6)
+    hold = (poly(HOLD_POLY) > 0) & (warm > 6)
+    hand = (thumb | hold).astype(np.uint8)
+    trophy = np.zeros((h, w), np.uint8)
+    for points in TROPHY_POLYS:
+        trophy |= poly(points)
+    trophy = (trophy > 0) & (hand == 0)
+    # The old polygon exclusion is replaced by the precise masks above, so the
+    # full shirt (including the area beside the trophy) is graded too.
+    shirt = (shirt_mask(crop_bgr, protect=False) > 0.5) & ~neck & ~trophy & (hand == 0)
+
+    def soft(m: np.ndarray) -> np.ndarray:
+        return np.clip(cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1.4), 0.0, 1.0)
+
+    masks = {
+        "shirt": soft(shirt),
+        "neck": soft(neck),
+        "hand": soft(hand),
+        "trophy": soft(trophy),
+    }
+    # Keep the weights additive so overlapping soft edges cannot double-grade.
+    total = sum(masks.values())
+    scale = np.maximum(total, 1.0)
+    return {name: (m / scale).astype(np.float32) for name, m in masks.items()}
+
+
 def region_at(x: float, y: float) -> str:
     fcx, fcy, frx, fry = FACE
     if ((x - fcx) / frx) ** 2 + ((y - fcy) / fry) ** 2 <= 1.0:
@@ -206,7 +304,7 @@ def region_at(x: float, y: float) -> str:
     return "background"
 
 
-def render(grids: dict[str, np.ndarray], shirt_grid: np.ndarray | None = None) -> Image.Image:
+def render(grids: dict[str, np.ndarray], masks: dict[str, np.ndarray] | None = None) -> Image.Image:
     canvas_w, canvas_h = OUT_W * SS, OUT_H * SS
     # Clean composited backdrop: deep royal violet radial gradient.
     yy, xx = np.mgrid[0:canvas_h, 0:canvas_w].astype(np.float32)
@@ -221,30 +319,64 @@ def render(grids: dict[str, np.ndarray], shirt_grid: np.ndarray | None = None) -
     bg[..., 2] = (54 + 34 * glow).astype(np.uint8)
     image = Image.fromarray(bg, "RGB")
 
-    if shirt_grid is not None:
-        # Shirt cells get a seamless full-cell tone fill under their LEDs so
-        # the backdrop cannot show through as a grid between dots.
+    body_pack = None
+    if masks is not None:
+        rows, cols = grids["body"].shape
+        w_neck = mask_on_grid(masks["neck"], cols, rows)
+        w_shirt = mask_on_grid(masks["shirt"], cols, rows)
+        w_hand = mask_on_grid(masks["hand"], cols, rows)
+        w_trophy = mask_on_grid(masks["trophy"], cols, rows)
+        raw = np.clip(grids["body"], 0.0, 1.0)
+        knee, gain = BODY_FALLBACK_KNEE
+        fallback = np.clip(np.where(raw > knee, knee + (raw - knee) * gain, raw), 0.0, 0.80)
+        tone = fallback.copy()
+        for weight, curve in ((w_neck, NECK_CURVE), (w_shirt, SHIRT_CURVE),
+                              (w_hand, HAND_CURVE), (w_trophy, TROPHY_CURVE)):
+            tone = tone * (1.0 - weight) + curve_tone(raw, curve) * weight
+        base_colors = palette(tone).astype(np.float32)
+        silver = palette(tone, TROPHY_STOPS).astype(np.float32)
+        colors = base_colors * (1.0 - w_trophy[..., None]) + silver * w_trophy[..., None]
+        # Dots stay slightly larger in neck, hands and trophy so the LED grid
+        # keeps detail there and does not read as crushed shadow.
+        dot_factor = 0.292 + 0.025 * tone
+        dot_factor = dot_factor * (1.0 - w_hand) + (0.400 + 0.020 * tone) * w_hand
+        dot_factor = dot_factor * (1.0 - w_trophy) + (0.370 + 0.020 * tone) * w_trophy
+        dot_factor = dot_factor * (1.0 - w_neck) + (0.330 + 0.025 * tone) * w_neck
+        fill_weight = np.maximum.reduce([
+            w_shirt,
+            w_hand * HAND_FILL[0],
+            w_trophy * TROPHY_FILL[0],
+        ])
+        fill_gain = np.where(
+            w_shirt >= np.maximum(w_hand, w_trophy), SHIRT_GAIN,
+            np.where(w_trophy >= w_hand, TROPHY_FILL[1], HAND_FILL[1]),
+        )
+        body_pack = {
+            "tone": tone, "colors": colors, "dot_factor": dot_factor,
+            "w_shirt": w_shirt, "w_neck": w_neck, "w_hand": w_hand,
+            "w_trophy": w_trophy,
+        }
+
+        # Seamless cell fill under the LED dots: the shirt fills fully, hands
+        # and trophy fill partially, so folds stay smooth and dark gaps vanish.
         overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
         odraw = ImageDraw.Draw(overlay)
-        rows, cols = shirt_grid.shape
         pitch = canvas_w / cols
-        tile_rgb = palette(np.clip(grids["body"], 0.0, 1.0)).astype(np.float32) * SHIRT_GAIN
-        tile_rgb = np.clip(tile_rgb, 0.0, 255.0).astype(np.uint8)
         for row in range(rows):
             top = round(row * pitch)
             bottom = round((row + 1) * pitch)
             y_norm = ((row + 0.5) * pitch) / canvas_h
             for col in range(cols):
-                weight = float(shirt_grid[row, col])
+                weight = float(fill_weight[row, col])
                 if weight <= 0.02:
                     continue
                 x_norm = ((col + 0.5) * pitch) / canvas_w
                 if region_at(x_norm, y_norm) != "body":
                     continue
-                color = tile_rgb[row, col]
+                cell = np.clip(colors[row, col] * float(fill_gain[row, col]), 0.0, 255.0)
                 odraw.rectangle(
                     (round(col * pitch), top, round((col + 1) * pitch), bottom),
-                    fill=(int(color[0]), int(color[1]), int(color[2]), int(round(255 * weight))),
+                    fill=(int(cell[0]), int(cell[1]), int(cell[2]), int(round(255 * weight))),
                 )
         image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
     draw = ImageDraw.Draw(image)
@@ -258,10 +390,26 @@ def render(grids: dict[str, np.ndarray], shirt_grid: np.ndarray | None = None) -
         # person (face, shirt, trophy) carries the portrait.
         tone = np.clip(grid * spec["value_scale"], 0.0, 1.0)
         if region == "face":
-            # Keep the face in lavender/ivory tones only; gold stays reserved
-            # for the shirt, trophy and card highlights.
+            # Keep the face in lavender/ivory tones only.
             tone = np.minimum(tone, 0.82)
-        colors = palette(tone)
+        if masks is not None and region == "face":
+            w_neck = mask_on_grid(masks["neck"], cols, rows)
+            tone = tone * (1.0 - w_neck) + curve_tone(tone, NECK_CURVE) * w_neck
+            colors = palette(tone)
+            dot_factor = (radius_factor + 0.025 * tone) * (1.0 - w_neck) + (0.330 + 0.025 * tone) * w_neck
+        elif region == "body" and body_pack is not None:
+            tone = body_pack["tone"]
+            colors = body_pack["colors"]
+            dot_factor = body_pack["dot_factor"]
+        else:
+            colors = palette(tone)
+            dot_factor = radius_factor + 0.025 * tone
+        w_shirt_cells = body_pack["w_shirt"] if (region == "body" and body_pack is not None) else None
+        w_soft_cells = None
+        if region == "body" and body_pack is not None:
+            w_soft_cells = np.maximum.reduce([
+                body_pack["w_shirt"], body_pack["w_hand"], body_pack["w_trophy"],
+            ])
         for row in range(rows):
             cy = (row + 0.5) * pitch
             y_norm = cy / canvas_h
@@ -270,24 +418,22 @@ def render(grids: dict[str, np.ndarray], shirt_grid: np.ndarray | None = None) -
                 if region_at(cx / canvas_w, y_norm) != region:
                     continue
                 value = float(tone[row, col])
-                radius = pitch * (radius_factor + 0.025 * value)
+                radius = pitch * float(dot_factor[row, col])
                 color_arr = colors[row, col].astype(np.float32)
-                if shirt_grid is not None and region == "body":
-                    weight = float(shirt_grid[row, col])
+                if w_shirt_cells is not None:
+                    weight = float(w_shirt_cells[row, col])
                     if weight > 0.02:
                         radius = pitch * (
                             (radius_factor + 0.025 * value) * (1.0 - weight)
                             + (SHIRT_DOT[0] + SHIRT_DOT[1] * value) * weight
                         )
                         color_arr = np.minimum(
-                            color_arr
-                            * (1.0 + (SHIRT_SHINE - 1.0) * weight)
-                            * (1.0 + (SHIRT_GAIN - 1.0) * weight),
-                            255.0,
+                            color_arr * (1.0 + (SHIRT_SHINE - 1.0) * weight), 255.0,
                         )
                 color = tuple(int(v) for v in color_arr)
                 draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=color)
-                if float(grid[row, col]) > 0.52 and region != "background":
+                graded_cell = w_soft_cells is not None and float(w_soft_cells[row, col]) > 0.5
+                if float(grid[row, col]) > 0.52 and region != "background" and not graded_cell:
                     hi_r = radius * 0.13
                     highlight = tuple(min(255, int(v * 1.08 + 6)) for v in color)
                     draw.ellipse(
@@ -315,21 +461,19 @@ def build_portrait(output: Path) -> None:
     grids["background"] = sample_cells(soft, DENSITY["background"]["cols"])
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    mask = shirt_mask(crop)
-    cols = DENSITY["body"]["cols"]
-    rows = round(cols * OUT_H / OUT_W)
-    shirt_grid = np.clip(cv2.resize(mask, (cols, rows), interpolation=cv2.INTER_AREA), 0.0, 1.0)
+    masks = region_masks(crop)
     base = render(grids)
-    fixed = render(grids, shirt_grid)
+    fixed = render(grids, masks)
 
-    # Blend the corrected render into the shirt only, so the face, hair, beard,
-    # hands, trophy and backdrop stay pixel-identical to the base render.
-    alpha_mask = cv2.resize(mask, (OUT_W, OUT_H), interpolation=cv2.INTER_LINEAR)
-    alpha = cv2.GaussianBlur(alpha_mask, (0, 0), 2.5)
-    # No blend bleed outside the shirt mask: the trophy, hands and backdrop
-    # keep their exact original pixels.
-    alpha = np.clip(alpha, 0.0, 1.0) * (alpha_mask > 0.0)
-    alpha = alpha[..., None]
+    # Blend the graded render into the localized regions (shirt, neck, hands,
+    # trophy) only, so the face, hair, beard, backdrop and composition keep
+    # the exact base pixels.
+    grade_mask = np.clip(
+        masks["shirt"] + masks["neck"] + masks["hand"] + masks["trophy"], 0.0, 1.0,
+    )
+    alpha_mask = cv2.resize(grade_mask, (OUT_W, OUT_H), interpolation=cv2.INTER_LINEAR)
+    alpha = cv2.GaussianBlur(alpha_mask, (0, 0), 1.6)
+    alpha = np.clip(alpha, 0.0, 1.0)[..., None]
     blended = (
         np.asarray(base, dtype=np.float32) * (1.0 - alpha)
         + np.asarray(fixed, dtype=np.float32) * alpha
@@ -345,16 +489,16 @@ def build_portrait(output: Path) -> None:
     base_palette = base_q.getpalette()[: 128 * 3]
     palette_rgb = np.array(base_palette, dtype=np.int32).reshape(128, 3)
     indices = np.array(base_q, dtype=np.uint8)
-    shirt_px = alpha[..., 0] > 0.0
+    shirt_px = alpha[..., 0] > 0.02
     ys = np.where(shirt_px.any(axis=1))[0]
     if ys.size:
         rows_y = slice(int(ys[0]), int(ys[-1]) + 1)
         shirt_rgb = blended_u8[rows_y][shirt_px[rows_y]]
-        # Extra shirt shades keep the smooth folds free of banding.
+        # Extra shades keep the graded folds, lettering and silver tones smooth.
         sample = Image.fromarray(shirt_rgb.reshape(1, -1, 3), "RGB")
-        extra = sample.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-        extra_palette = extra.getpalette()[: 96 * 3]
-        extra_rgb = np.array(extra_palette, dtype=np.int32).reshape(96, 3)
+        extra = sample.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        extra_palette = extra.getpalette()[: 128 * 3]
+        extra_rgb = np.array(extra_palette, dtype=np.int32).reshape(128, 3)
         palette_rgb = np.vstack([palette_rgb, extra_rgb])
         rgb = blended_u8[rows_y].astype(np.int32)
         best = np.zeros(rgb.shape[:2], dtype=np.uint8)
