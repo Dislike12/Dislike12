@@ -74,6 +74,21 @@ TROPHY_STOPS = [
     (1.00, (242, 228, 208)),
 ]
 
+# Dusty-lavender shirt palette: lower saturation than the face palette, so the
+# shirt reads as muted lavender fabric with neutral depth instead of neon violet.
+SHIRT_STOPS = [
+    (0.00, (18, 8, 44)),
+    (0.15, (36, 26, 64)),
+    (0.30, (64, 52, 98)),
+    (0.42, (89, 73, 127)),
+    (0.52, (111, 93, 152)),
+    (0.62, (132, 115, 173)),
+    (0.74, (153, 139, 191)),
+    (0.86, (176, 166, 208)),
+    (0.96, (196, 190, 222)),
+    (1.00, (208, 204, 230)),
+]
+
 # Source-composition regions in normalized crop coordinates. They only choose
 # LED density/radius; they never change the face or add pixels.
 FACE = (0.505, 0.300, 0.170, 0.150)   # cx, cy, rx, ry
@@ -126,31 +141,35 @@ TROPHY_POLYS = [
 # crop pixels before halftone. It cuts the yellow cast (lower red/green) and
 # cools the tone slightly (blue held) without touching luminance structure.
 CHANNEL_GAIN = {
-    "shirt": (0.90, 0.86, 1.03),
-    "neck": (0.93, 0.92, 1.05),
-    "hand": (0.93, 0.92, 1.05),
+    "shirt": (0.93, 0.90, 1.00),
+    "neck": (0.95, 0.94, 1.04),
+    "hand": (0.94, 0.93, 1.04),
     "trophy": (0.95, 0.94, 1.04),
 }
 # Photo-domain tone curves (offset, gain, knee, knee_scale): move a region into
 # its target tone band and compress only the top highlights. They act on the
 # photo luminance before sampling, so the halftone is drawn from corrected
-# tones.
+# tones. The neck curve lifts shadows and keeps midtone detail (darker than the
+# shirt, never near black).
 TONE_CURVE = {
-    "shirt": (0.08, 0.62, 0.54, 0.45),
-    "neck": (0.06, 0.56, 0.42, 0.44),
+    "shirt": (0.05, 0.58, 0.52, 0.46),
+    "neck": (0.14, 0.56, 0.45, 0.50),
     "hand": (0.14, 0.55, 0.46, 0.45),
     "trophy": (0.10, 0.58, 0.50, 0.42),
 }
-# Local-contrast restore (mid-scale detail) after compression, so fabric folds,
-# seams, hand grip and trophy lettering keep their natural variation.
-DETAIL_BOOST = {"shirt": 0.35, "neck": 0.16, "hand": 0.24, "trophy": 0.35}
-DETAIL_SIGMA = 14.0
+# Local-contrast restore after compression, split into a fine and a mid scale,
+# so fabric folds, seams, collar edges and lettering keep natural variation.
+DETAIL_BOOST = {"shirt": 0.55, "neck": 0.34, "hand": 0.26, "trophy": 0.40}
+DETAIL_FINE_SIGMA = 5.0
+DETAIL_MID_SIGMA = 18.0
+# Soft mask edge (crop pixels); keeps neck, collar and shirt transitions smooth.
+MASK_BLUR_SIGMA = 2.8
 
 # Shirt cells fill the full LED cell with a muted lavender tone colour and a
 # slightly brighter LED dot on top, so folds stay smooth without bright shine.
-SHIRT_SHINE = 1.05
+SHIRT_SHINE = 1.03
 SHIRT_DOT = (0.335, 0.040)
-SHIRT_GAIN = 0.85
+SHIRT_GAIN = 0.88
 # Hands and trophy fill only part of each cell (cover, colour gain) so their
 # halftone dots stay visible while shadows no longer crush to black.
 HAND_FILL = (0.62, 0.74)
@@ -282,9 +301,12 @@ def region_masks(crop_bgr: np.ndarray) -> dict[str, np.ndarray]:
         cv2.fillPoly(m, [np.round(np.array(points, np.float32) * [w, h]).astype(np.int32)], 1)
         return m
 
-    # The neck polygon already follows the collar opening, so it is not gated
-    # by warmth; that keeps bright warm-lit skin and collar rim pixels inside.
-    neck = poly(NECK_POLY) > 0
+    # Skin in the collar opening is warm (red above blue); the collar fabric and
+    # rim are near-neutral. Split the opening by warmth so skin gets the neck
+    # grade and collar fabric stays with the shirt.
+    opening = poly(NECK_POLY) > 0
+    neck = opening & (warm > 14)
+    collar = opening & ~neck
     thumb = (poly(THUMB_POLY) > 0) & (warm > 6)
     hold = (poly(HOLD_POLY) > 0) & (warm > 6)
     hand = (thumb | hold).astype(np.uint8)
@@ -292,12 +314,11 @@ def region_masks(crop_bgr: np.ndarray) -> dict[str, np.ndarray]:
     for points in TROPHY_POLYS:
         trophy |= poly(points)
     trophy = (trophy > 0) & (hand == 0)
-    # The old polygon exclusion is replaced by the precise masks above, so the
-    # full shirt (including the area beside the trophy) is graded too.
-    shirt = (shirt_mask(crop_bgr, protect=False) > 0.5) & ~neck & ~trophy & (hand == 0)
+    # Shirt includes the collar rim, so no bright rim pixels stay ungraded.
+    shirt = ((shirt_mask(crop_bgr, protect=False) > 0.5) | collar) & ~neck & ~trophy & (hand == 0)
 
     def soft(m: np.ndarray) -> np.ndarray:
-        return np.clip(cv2.GaussianBlur(m.astype(np.float32), (0, 0), 1.4), 0.0, 1.0)
+        return np.clip(cv2.GaussianBlur(m.astype(np.float32), (0, 0), MASK_BLUR_SIGMA), 0.0, 1.0)
 
     masks = {
         "shirt": soft(shirt),
@@ -329,7 +350,9 @@ def grade_photo(crop_bgr: np.ndarray, base_lum: np.ndarray, masks: dict[str, np.
     # Carry the channel-balance exposure change onto the enhanced luminance.
     lum = base_lum * (bal_lum / np.maximum(raw_lum, 1e-3))
     lum = np.clip(lum, 0.0, 1.0)
-    detail = lum - cv2.GaussianBlur(lum, (0, 0), DETAIL_SIGMA)
+    fine = lum - cv2.GaussianBlur(lum, (0, 0), DETAIL_FINE_SIGMA)
+    mid = lum - cv2.GaussianBlur(lum, (0, 0), DETAIL_MID_SIGMA)
+    detail = 0.55 * fine + 0.45 * mid
     graded = lum.copy()
     for name, curve in TONE_CURVE.items():
         weight = masks[name]
@@ -378,11 +401,14 @@ def render(grids: dict[str, np.ndarray], masks: dict[str, np.ndarray] | None = N
         w_hand = mask_on_grid(masks["hand"], cols, rows)
         w_trophy = mask_on_grid(masks["trophy"], cols, rows)
         # Tones are already corrected on the photo before sampling; this pass
-        # only maps them to the palette, silver trophy colours and dot sizes.
+        # maps them to the palette (dusty lavenders for the shirt, silver for
+        # the trophy) and dot sizes.
         tone = np.clip(grids["body"], 0.0, 1.0)
         base_colors = palette(tone).astype(np.float32)
+        shirt_colors = palette(tone, SHIRT_STOPS).astype(np.float32)
         silver = palette(tone, TROPHY_STOPS).astype(np.float32)
-        colors = base_colors * (1.0 - w_trophy[..., None]) + silver * w_trophy[..., None]
+        colors = base_colors * (1.0 - w_shirt[..., None]) + shirt_colors * w_shirt[..., None]
+        colors = colors * (1.0 - w_trophy[..., None]) + silver * w_trophy[..., None]
         # Dots stay slightly larger in neck, hands and trophy so the LED grid
         # keeps detail there and does not read as crushed shadow.
         dot_factor = 0.292 + 0.025 * tone
@@ -459,8 +485,11 @@ def render(grids: dict[str, np.ndarray], masks: dict[str, np.ndarray] | None = N
         for row in range(rows):
             cy = (row + 0.5) * pitch
             y_norm = cy / canvas_h
+            # Stagger odd rows by half a cell (hex-like dots) so the LED rows do
+            # not line up into visible horizontal grid lines.
+            row_shift = 0.5 * pitch if row % 2 else 0.0
             for col in range(cols):
-                cx = (col + 0.5) * pitch
+                cx = (col + 0.5) * pitch + row_shift
                 if region_at(cx / canvas_w, y_norm) != region:
                     continue
                 value = float(tone[row, col])
