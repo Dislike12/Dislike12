@@ -383,13 +383,20 @@ def trophy_glyph(cx: float, cy: float, size: float, fill: str, stroke: str) -> s
 
 
 def spade_mark(cx: float, cy: float, size: float, fill: str) -> str:
-    """Solid spade suit mark centred on (cx, cy), proportional to size."""
-    s = size / 24.0
+    """Symmetrical playing-card spade silhouette centred on (cx, cy).
+
+    Drawn in a 32 x 40 box: pointed top, two rounded lobes and a flared stem.
+    The height equals `size`.
+    """
+    s = size / 40.0
     return (
-        f'<g transform="translate({r(cx - 12 * s)} {r(cy - 12 * s)}) scale({r(s)})">'
-        f'<path d="M12 1.8C12 1.8 2.9 8.4 2.9 14.1C2.9 17.2 5.4 19.4 8.3 19.4C9.9 19.4 11.3 18.7 12 17.5'
-        f'C12.7 18.7 14.1 19.4 15.7 19.4C18.6 19.4 21.1 17.2 21.1 14.1C21.1 8.4 12 1.8 12 1.8Z" fill="{fill}"/>'
-        f'<path d="M12 15.2C10.4 18.4 8.4 20.6 6.6 22.4H17.4C15.6 20.6 13.6 18.4 12 15.2Z" fill="{fill}"/>'
+        f'<g transform="translate({r(cx - 16 * s)} {r(cy - 20 * s)}) scale({r(s)})">'
+        f'<path d="M16 2C13.2 7.2 4 13.6 4 21.2C4 26 7.6 29.4 11.6 29.4'
+        f'C13.8 29.4 15.2 28.2 16 26.4C16.8 28.2 18.2 29.4 20.4 29.4'
+        f'C24.4 29.4 28 26 28 21.2C28 13.6 18.8 7.2 16 2Z" fill="{fill}"/>'
+        f'<path d="M16 21.6C14.4 25.6 11.6 28.8 9.8 31.8C8.8 33.4 8 34.8 7.2 36.2'
+        f'C7.9 37 9.2 37.6 10.6 37.6H21.4C22.8 37.6 24.1 37 24.8 36.2'
+        f'C24 34.8 23.2 33.4 22.2 31.8C20.4 28.8 17.6 25.6 16 21.6Z" fill="{fill}"/>'
         f'</g>'
     )
 
@@ -398,37 +405,39 @@ def playing_card_corners(card: Card, x: float, y: float, w: float, h: float) -> 
     """Ace of Spades corner indices: top-left A + spade, bottom-right rotated 180 degrees.
 
     Dimensions scale with the portrait frame so desktop and mobile frames stay
-    proportionate. The indices sit inside the rounded portrait clip and use the
-    Royal Purple gold tokens with a semi-transparent theme backing.
+    proportionate. The indices are unboxed and align to the inner gold border,
+    using a champagne-gold serif A and spade inside the rounded portrait clip.
+    The lower-right copy sits at reduced opacity so it does not compete with
+    the trophy or the person's hand.
     """
     c = card.c
     scale = w / 448.0
-    gold = c["goldSoft"] if card.mode == "dark" else c["goldText"]
-    back_fill = c["bg"]
-    back_opacity = 0.58 if card.mode == "dark" else 0.80
+    if card.mode == "dark":
+        g0, g1, g2 = "#FFF2CC", "#F5D995", "#D9B166"
+    else:
+        g0, g1, g2 = "#D8B062", "#B07C1F", "#8A5D10"
+    card.defs.append(
+        '<linearGradient id="cornerGold" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0" stop-color="{g0}"/><stop offset=".5" stop-color="{g1}"/>'
+        f'<stop offset="1" stop-color="{g2}"/></linearGradient>'
+    )
+    gold = "url(#cornerGold)"
 
-    letter_size = r(46 * scale)
-    spade_size = r(32 * scale)
-    gap = r(7 * scale)
-    pad_x = r(11 * scale)
-    pad_y = r(10 * scale)
-    margin = r(w * 0.034)
+    letter_size = r(33 * scale)
+    spade_size = r(23.5 * scale)
+    gap = r(4.5 * scale)
+    inset = r(6 * scale)
+    margin = r(10 * scale)
 
     cap_h = letter_size * 0.70
-    ink_w = max(letter_size * 0.76, spade_size)
-    back_w = ink_w + pad_x * 2
-    back_h = cap_h + gap + spade_size + pad_y * 2
-    bx = x + margin
-    by = y + margin
-    cx = bx + back_w / 2
-    letter_base = by + pad_y + cap_h
+    bx = x + inset + margin
+    by = y + inset + margin
+    cx = bx + max(letter_size * 0.40, spade_size * 0.20)
+    letter_base = by + cap_h
     spade_cy = letter_base + gap + spade_size / 2
 
     index = (
-        f'<rect x="{r(bx)}" y="{r(by)}" width="{r(back_w)}" height="{r(back_h)}" rx="{r(9 * scale)}" '
-        f'fill="{back_fill}" fill-opacity="{back_opacity}" stroke="{c["goldBorder"]}" '
-        f'stroke-opacity=".5" stroke-width="{r(1.2 * scale)}"/>'
-        f'<text x="{r(cx)}" y="{r(letter_base)}" font-size="{letter_size}" font-weight="700" '
+        f'<text x="{r(cx)}" y="{r(letter_base)}" font-size="{letter_size}" font-weight="400" '
         f'fill="{gold}" text-anchor="middle" '
         f'style="font-family:Georgia, &apos;Times New Roman&apos;, Times, serif">A</text>'
         f'{spade_mark(cx, spade_cy, spade_size, gold)}'
@@ -437,8 +446,8 @@ def playing_card_corners(card: Card, x: float, y: float, w: float, h: float) -> 
     py = y + h / 2
     return (
         f'<g clip-path="url(#portraitClip)" aria-hidden="true">'
-        f'{index}'
-        f'<g transform="rotate(180 {r(px)} {r(py)})">{index}</g>'
+        f'<g opacity=".92">{index}</g>'
+        f'<g transform="rotate(180 {r(px)} {r(py)})" opacity=".76">{index}</g>'
         f'</g>'
     )
 
@@ -449,6 +458,7 @@ def portrait_frame(card: Card, x: float, y: float, w: float, h: float, photo_uri
     card.defs.append(
         f'<clipPath id="portraitClip"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="22"/></clipPath>'
     )
+    inner = 6
     return (
         f'<g class="rise" style="animation-delay:.1s">'
         f'<rect x="{x - pad}" y="{y - pad}" width="{w + pad * 2}" height="{h + pad * 2}" rx="30" '
@@ -457,6 +467,8 @@ def portrait_frame(card: Card, x: float, y: float, w: float, h: float, photo_uri
         f'stroke="{c["border"]}" stroke-width="1.2"/>'
         f'<image href="{photo_uri}" x="{x}" y="{y}" width="{w}" height="{h}" '
         f'preserveAspectRatio="xMidYMid meet" clip-path="url(#portraitClip)"/>'
+        f'<rect x="{x + inner}" y="{y + inner}" width="{w - inner * 2}" height="{h - inner * 2}" '
+        f'rx="{22 - inner}" fill="none" stroke="{c["gold"]}" stroke-opacity=".55" stroke-width="1.2"/>'
         f'{playing_card_corners(card, x, y, w, h)}'
         f'<rect class="pop" x="{x - pad}" y="{y - pad}" width="18" height="18" rx="5" fill="{c["gold"]}" style="animation-delay:.2s"/>'
         f'<rect class="pop" x="{x + w + pad - 18}" y="{y + h + pad - 18}" width="18" height="18" rx="5" fill="{c["gold"]}" style="animation-delay:.3s"/>'
