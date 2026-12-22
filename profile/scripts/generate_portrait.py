@@ -9,12 +9,13 @@ What it does:
     contrast with OpenCV, samples the photo into LED cells, maps each cell to
     a royal-purple / lavender / champagne-gold palette and draws circular LEDs
     with Pillow. No face is reconstructed, replaced or reshaped.
-  * Localized tonal balance: photo-derived masks isolate the shirt, neck,
-    hands and trophy. Each mask applies its own tone curve (offset, gain and
-    highlight knee) and colour grade: the shirt becomes muted lavender/violet,
-    the neck keeps midtone depth, the hands keep highlight/shadow detail and
-    the trophy uses a silver-lavender palette with readable lettering. The
-    face, hair, beard, backdrop and composition keep the exact base pixels.
+  * Localized tonal balance on the photo, before halftone: photo-derived masks
+    isolate the shirt, neck, hands and trophy. Each mask applies channel
+    balancing (cuts yellow, cools the tone), a highlight-compression curve and
+    a small local-contrast restore on the crop pixels. The corrected photo is
+    then sampled into LED cells, so the dot-matrix treatment is applied after
+    the correction. The face, hair, beard, backdrop and composition keep the
+    exact base pixels.
   * Award: crops the photographed Best Solution trophy, applies a mild
     contrast lift and saves a clean PNG for the achievement card.
 
@@ -118,26 +119,39 @@ TROPHY_POLYS = [
      (0.160, 0.960), (0.115, 0.875)],
 ]
 
-# Tonal curves (offset, gain, knee, knee_scale): move a region into its target
-# tone band, keep local contrast (folds, seams, lettering) and compress only
-# the top highlights.
-NECK_CURVE = (0.12, 0.60, 0.48, 0.55)
-SHIRT_CURVE = (0.16, 0.59, 0.86, 0.60)
-HAND_CURVE = (0.22, 0.52, 0.62, 0.60)
-TROPHY_CURVE = (0.15, 0.63, 0.60, 0.48)
+# Photo-domain channel balance (R, G, B gain) applied per masked region on the
+# crop pixels before halftone. It cuts the yellow cast (lower red/green) and
+# cools the tone slightly (blue held) without touching luminance structure.
+CHANNEL_GAIN = {
+    "shirt": (0.90, 0.86, 1.03),
+    "neck": (0.93, 0.92, 1.05),
+    "hand": (0.93, 0.92, 1.05),
+    "trophy": (0.95, 0.94, 1.04),
+}
+# Photo-domain tone curves (offset, gain, knee, knee_scale): move a region into
+# its target tone band and compress only the top highlights. They act on the
+# photo luminance before sampling, so the halftone is drawn from corrected
+# tones.
+TONE_CURVE = {
+    "shirt": (0.08, 0.62, 0.54, 0.45),
+    "neck": (0.08, 0.60, 0.44, 0.45),
+    "hand": (0.14, 0.55, 0.46, 0.45),
+    "trophy": (0.10, 0.58, 0.50, 0.42),
+}
+# Local-contrast restore (mid-scale detail) after compression, so fabric folds,
+# seams, hand grip and trophy lettering keep their natural variation.
+DETAIL_BOOST = {"shirt": 0.35, "neck": 0.16, "hand": 0.24, "trophy": 0.35}
+DETAIL_SIGMA = 14.0
 
 # Shirt cells fill the full LED cell with a muted lavender tone colour and a
 # slightly brighter LED dot on top, so folds stay smooth without bright shine.
-SHIRT_SHINE = 1.06
+SHIRT_SHINE = 1.05
 SHIRT_DOT = (0.335, 0.040)
-SHIRT_GAIN = 0.86
+SHIRT_GAIN = 0.85
 # Hands and trophy fill only part of each cell (cover, colour gain) so their
 # halftone dots stay visible while shadows no longer crush to black.
 HAND_FILL = (0.62, 0.74)
 TROPHY_FILL = (0.82, 0.60)
-# Unmasked body cells (shirt fringes, shadows) keep their tone but compress
-# the very top so gold stays out of the portrait body.
-BODY_FALLBACK_KNEE = (0.70, 0.34)
 
 
 def palette(values: np.ndarray, stops=STOPS) -> np.ndarray:
@@ -292,6 +306,38 @@ def region_masks(crop_bgr: np.ndarray) -> dict[str, np.ndarray]:
     return {name: (m / scale).astype(np.float32) for name, m in masks.items()}
 
 
+def grade_photo(crop_bgr: np.ndarray, base_lum: np.ndarray, masks: dict[str, np.ndarray]) -> np.ndarray:
+    """Apply localized channel balance and tone curves on the photo luminance.
+
+    This runs on crop pixels, before LED sampling. Outside the masks the result
+    is identical to base_lum, so face, hair, beard and backdrop are untouched.
+    """
+    rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+    luma_w = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    raw_lum = rgb @ luma_w
+    balanced = rgb.copy()
+    for name, gain in CHANNEL_GAIN.items():
+        weight = masks[name][..., None]
+        balanced = balanced * (1.0 - weight) + rgb * np.array(gain, np.float32) * weight
+    balanced = np.clip(balanced, 0.0, 1.0)
+    bal_lum = balanced @ luma_w
+    # Carry the channel-balance exposure change onto the enhanced luminance.
+    lum = base_lum * (bal_lum / np.maximum(raw_lum, 1e-3))
+    lum = np.clip(lum, 0.0, 1.0)
+    detail = lum - cv2.GaussianBlur(lum, (0, 0), DETAIL_SIGMA)
+    graded = lum.copy()
+    for name, curve in TONE_CURVE.items():
+        weight = masks[name]
+        graded = graded * (1.0 - weight) + curve_tone(lum, curve) * weight
+    boost = np.zeros_like(lum)
+    for name, amount in DETAIL_BOOST.items():
+        boost += amount * masks[name]
+    graded = np.clip(graded + detail * boost, 0.0, 1.0)
+    # Keep untouched areas exactly at the base luminance.
+    covered = np.clip(sum(masks.values()), 0.0, 1.0)
+    return base_lum * (1.0 - covered) + graded * covered
+
+
 def region_at(x: float, y: float) -> str:
     fcx, fcy, frx, fry = FACE
     if ((x - fcx) / frx) ** 2 + ((y - fcy) / fry) ** 2 <= 1.0:
@@ -326,13 +372,9 @@ def render(grids: dict[str, np.ndarray], masks: dict[str, np.ndarray] | None = N
         w_shirt = mask_on_grid(masks["shirt"], cols, rows)
         w_hand = mask_on_grid(masks["hand"], cols, rows)
         w_trophy = mask_on_grid(masks["trophy"], cols, rows)
-        raw = np.clip(grids["body"], 0.0, 1.0)
-        knee, gain = BODY_FALLBACK_KNEE
-        fallback = np.clip(np.where(raw > knee, knee + (raw - knee) * gain, raw), 0.0, 0.80)
-        tone = fallback.copy()
-        for weight, curve in ((w_neck, NECK_CURVE), (w_shirt, SHIRT_CURVE),
-                              (w_hand, HAND_CURVE), (w_trophy, TROPHY_CURVE)):
-            tone = tone * (1.0 - weight) + curve_tone(raw, curve) * weight
+        # Tones are already corrected on the photo before sampling; this pass
+        # only maps them to the palette, silver trophy colours and dot sizes.
+        tone = np.clip(grids["body"], 0.0, 1.0)
         base_colors = palette(tone).astype(np.float32)
         silver = palette(tone, TROPHY_STOPS).astype(np.float32)
         colors = base_colors * (1.0 - w_trophy[..., None]) + silver * w_trophy[..., None]
@@ -394,7 +436,6 @@ def render(grids: dict[str, np.ndarray], masks: dict[str, np.ndarray] | None = N
             tone = np.minimum(tone, 0.82)
         if masks is not None and region == "face":
             w_neck = mask_on_grid(masks["neck"], cols, rows)
-            tone = tone * (1.0 - w_neck) + curve_tone(tone, NECK_CURVE) * w_neck
             colors = palette(tone)
             dot_factor = (radius_factor + 0.025 * tone) * (1.0 - w_neck) + (0.330 + 0.025 * tone) * w_neck
         elif region == "body" and body_pack is not None:
@@ -453,21 +494,27 @@ def build_portrait(output: Path) -> None:
     h, w = crop.shape[:2]
     if abs(w / h - 2 / 3) > 0.005:
         raise SystemExit(f"Portrait crop must be 2:3, got {w}x{h}")
-    luminance = process_photo(crop)
+    masks = region_masks(crop)
+    base_lum = process_photo(crop)
+    # Localized tonal correction happens on the photo luminance, before the LED
+    # sampling (halftone) is applied.
+    luminance = grade_photo(crop, base_lum, masks)
+    base_grids = {region: sample_cells(base_lum, spec["cols"]) for region, spec in DENSITY.items()}
     grids = {region: sample_cells(luminance, spec["cols"]) for region, spec in DENSITY.items()}
     # The backdrop is sampled from a strongly blurred copy, so the event text
     # becomes a soft texture and does not compete with the face.
     soft = cv2.GaussianBlur(luminance, (0, 0), 26.0) * 0.62
+    soft_base = cv2.GaussianBlur(base_lum, (0, 0), 26.0) * 0.62
     grids["background"] = sample_cells(soft, DENSITY["background"]["cols"])
+    base_grids["background"] = sample_cells(soft_base, DENSITY["background"]["cols"])
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    masks = region_masks(crop)
-    base = render(grids)
+    base = render(base_grids)
     fixed = render(grids, masks)
 
-    # Blend the graded render into the localized regions (shirt, neck, hands,
-    # trophy) only, so the face, hair, beard, backdrop and composition keep
-    # the exact base pixels.
+    # Blend the corrected render into the localized regions (shirt, neck,
+    # hands, trophy) only, so the face, hair, beard, backdrop and composition
+    # keep the exact base pixels.
     grade_mask = np.clip(
         masks["shirt"] + masks["neck"] + masks["hand"] + masks["trophy"], 0.0, 1.0,
     )
