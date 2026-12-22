@@ -382,6 +382,67 @@ def trophy_glyph(cx: float, cy: float, size: float, fill: str, stroke: str) -> s
     )
 
 
+def spade_mark(cx: float, cy: float, size: float, fill: str) -> str:
+    """Solid spade suit mark centred on (cx, cy), proportional to size."""
+    s = size / 24.0
+    return (
+        f'<g transform="translate({r(cx - 12 * s)} {r(cy - 12 * s)}) scale({r(s)})">'
+        f'<path d="M12 1.8C12 1.8 2.9 8.4 2.9 14.1C2.9 17.2 5.4 19.4 8.3 19.4C9.9 19.4 11.3 18.7 12 17.5'
+        f'C12.7 18.7 14.1 19.4 15.7 19.4C18.6 19.4 21.1 17.2 21.1 14.1C21.1 8.4 12 1.8 12 1.8Z" fill="{fill}"/>'
+        f'<path d="M12 15.2C10.4 18.4 8.4 20.6 6.6 22.4H17.4C15.6 20.6 13.6 18.4 12 15.2Z" fill="{fill}"/>'
+        f'</g>'
+    )
+
+
+def playing_card_corners(card: Card, x: float, y: float, w: float, h: float) -> str:
+    """Ace of Spades corner indices: top-left A + spade, bottom-right rotated 180 degrees.
+
+    Dimensions scale with the portrait frame so desktop and mobile frames stay
+    proportionate. The indices sit inside the rounded portrait clip and use the
+    Royal Purple gold tokens with a semi-transparent theme backing.
+    """
+    c = card.c
+    scale = w / 448.0
+    gold = c["goldSoft"] if card.mode == "dark" else c["goldText"]
+    back_fill = c["bg"]
+    back_opacity = 0.58 if card.mode == "dark" else 0.80
+
+    letter_size = r(46 * scale)
+    spade_size = r(32 * scale)
+    gap = r(7 * scale)
+    pad_x = r(11 * scale)
+    pad_y = r(10 * scale)
+    margin = r(w * 0.034)
+
+    cap_h = letter_size * 0.70
+    ink_w = max(letter_size * 0.76, spade_size)
+    back_w = ink_w + pad_x * 2
+    back_h = cap_h + gap + spade_size + pad_y * 2
+    bx = x + margin
+    by = y + margin
+    cx = bx + back_w / 2
+    letter_base = by + pad_y + cap_h
+    spade_cy = letter_base + gap + spade_size / 2
+
+    index = (
+        f'<rect x="{r(bx)}" y="{r(by)}" width="{r(back_w)}" height="{r(back_h)}" rx="{r(9 * scale)}" '
+        f'fill="{back_fill}" fill-opacity="{back_opacity}" stroke="{c["goldBorder"]}" '
+        f'stroke-opacity=".5" stroke-width="{r(1.2 * scale)}"/>'
+        f'<text x="{r(cx)}" y="{r(letter_base)}" font-size="{letter_size}" font-weight="700" '
+        f'fill="{gold}" text-anchor="middle" '
+        f'style="font-family:Georgia, &apos;Times New Roman&apos;, Times, serif">A</text>'
+        f'{spade_mark(cx, spade_cy, spade_size, gold)}'
+    )
+    px = x + w / 2
+    py = y + h / 2
+    return (
+        f'<g clip-path="url(#portraitClip)" aria-hidden="true">'
+        f'{index}'
+        f'<g transform="rotate(180 {r(px)} {r(py)})">{index}</g>'
+        f'</g>'
+    )
+
+
 def portrait_frame(card: Card, x: float, y: float, w: float, h: float, photo_uri: str) -> str:
     c = card.c
     pad = 8
@@ -396,6 +457,7 @@ def portrait_frame(card: Card, x: float, y: float, w: float, h: float, photo_uri
         f'stroke="{c["border"]}" stroke-width="1.2"/>'
         f'<image href="{photo_uri}" x="{x}" y="{y}" width="{w}" height="{h}" '
         f'preserveAspectRatio="xMidYMid meet" clip-path="url(#portraitClip)"/>'
+        f'{playing_card_corners(card, x, y, w, h)}'
         f'<rect class="pop" x="{x - pad}" y="{y - pad}" width="18" height="18" rx="5" fill="{c["gold"]}" style="animation-delay:.2s"/>'
         f'<rect class="pop" x="{x + w + pad - 18}" y="{y + h + pad - 18}" width="18" height="18" rx="5" fill="{c["gold"]}" style="animation-delay:.3s"/>'
         f'</g>'

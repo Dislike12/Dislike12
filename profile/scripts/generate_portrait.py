@@ -9,6 +9,11 @@ What it does:
     contrast with OpenCV, samples the photo into LED cells, maps each cell to
     a royal-purple / lavender / champagne-gold palette and draws circular LEDs
     with Pillow. No face is reconstructed, replaced or reshaped.
+  * Shirt halftone: the white shirt uses a seamless LED cell (full-cell tone
+    fill with a slightly brighter LED dot) so the dark backdrop no longer shows
+    through as horizontal and vertical grid lines. A mask derived from the
+    photo limits the change to the shirt; face, hair, hands, trophy and
+    backdrop keep the exact original rendering.
   * Award: crops the photographed Best Solution trophy, applies a mild
     contrast lift and saves a clean PNG for the achievement card.
 
@@ -70,6 +75,22 @@ DENSITY = {
     "body": {"cols": 172, "radius": 0.292, "value_scale": 1.0},
     "background": {"cols": 136, "radius": 0.240, "value_scale": 0.46},
 }
+
+# Shirt region: white fabric below the neck. The mask is built from the photo
+# (bright, low-saturation pixels) minus two manual polygons in normalized crop
+# coordinates that protect the trophy and the base with the holding hand.
+SHIRT_RULES = {"gray_min": 0.48, "sat_max": 0.26, "y_min": 0.375, "hole_max": 9000}
+SHIRT_EXCLUDE = [
+    [(0.134, 0.699), (0.341, 0.694), (0.404, 0.788), (0.330, 0.860), (0.139, 0.861), (0.069, 0.788)],
+    [(0.103, 0.852), (0.478, 0.812), (0.532, 0.915), (0.407, 1.000), (0.115, 1.000), (0.084, 0.901)],
+]
+# Shirt cells fill the full LED cell with the tone colour and draw a slightly
+# brighter circular LED on top, so folds stay smooth and no dark grid appears.
+SHIRT_SHINE = 1.16
+SHIRT_DOT = (0.335, 0.040)
+# The seamless shirt fill covers the dark gaps that used to lower its average
+# brightness, so a mild gain keeps the portrait's original overall contrast.
+SHIRT_GAIN = 0.74
 
 
 def palette(values: np.ndarray) -> np.ndarray:
@@ -136,6 +157,43 @@ def sample_cells(luminance: np.ndarray, cols: int) -> np.ndarray:
     return np.clip(grid + 0.26 * (grid - base), 0.0, 1.0)
 
 
+def shirt_mask(crop_bgr: np.ndarray) -> np.ndarray:
+    """Return a 0/1 mask of the shirt in crop pixel coordinates."""
+    h, w = crop_bgr.shape[:2]
+    gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    sat = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV).astype(np.float32)[..., 1] / 255.0
+    yy = np.arange(h, dtype=np.float32)[:, None] / h
+    mask = (
+        (gray > SHIRT_RULES["gray_min"])
+        & (sat < SHIRT_RULES["sat_max"])
+        & (yy > SHIRT_RULES["y_min"])
+    ).astype(np.uint8)
+    exclude = np.zeros((h, w), dtype=np.uint8)
+    polys = [
+        np.round(np.array(poly, dtype=np.float32) * [w, h]).astype(np.int32)
+        for poly in SHIRT_EXCLUDE
+    ]
+    cv2.fillPoly(exclude, polys, 1)
+    mask[exclude == 1] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((17, 17), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if count <= 1:
+        return np.zeros((h, w), dtype=np.float32)
+    largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    keep = (labels == largest).astype(np.uint8)
+    # Fill only small holes (fabric creases); keep large gaps such as the hand.
+    flood = keep.copy()
+    ffmask = np.zeros((h + 2, w + 2), dtype=np.uint8)
+    cv2.floodFill(flood, ffmask, (0, 0), 2)
+    holes = (flood != 2).astype(np.uint8)
+    hcount, hlabels, hstats, _ = cv2.connectedComponentsWithStats(holes)
+    for i in range(1, hcount):
+        if hstats[i, cv2.CC_STAT_AREA] < SHIRT_RULES["hole_max"]:
+            keep[hlabels == i] = 1
+    return keep.astype(np.float32)
+
+
 def region_at(x: float, y: float) -> str:
     fcx, fcy, frx, fry = FACE
     if ((x - fcx) / frx) ** 2 + ((y - fcy) / fry) ** 2 <= 1.0:
@@ -148,7 +206,7 @@ def region_at(x: float, y: float) -> str:
     return "background"
 
 
-def render(grids: dict[str, np.ndarray]) -> Image.Image:
+def render(grids: dict[str, np.ndarray], shirt_grid: np.ndarray | None = None) -> Image.Image:
     canvas_w, canvas_h = OUT_W * SS, OUT_H * SS
     # Clean composited backdrop: deep royal violet radial gradient.
     yy, xx = np.mgrid[0:canvas_h, 0:canvas_w].astype(np.float32)
@@ -162,6 +220,33 @@ def render(grids: dict[str, np.ndarray]) -> Image.Image:
     bg[..., 1] = (11 + 14 * glow).astype(np.uint8)
     bg[..., 2] = (54 + 34 * glow).astype(np.uint8)
     image = Image.fromarray(bg, "RGB")
+
+    if shirt_grid is not None:
+        # Shirt cells get a seamless full-cell tone fill under their LEDs so
+        # the backdrop cannot show through as a grid between dots.
+        overlay = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay)
+        rows, cols = shirt_grid.shape
+        pitch = canvas_w / cols
+        tile_rgb = palette(np.clip(grids["body"], 0.0, 1.0)).astype(np.float32) * SHIRT_GAIN
+        tile_rgb = np.clip(tile_rgb, 0.0, 255.0).astype(np.uint8)
+        for row in range(rows):
+            top = round(row * pitch)
+            bottom = round((row + 1) * pitch)
+            y_norm = ((row + 0.5) * pitch) / canvas_h
+            for col in range(cols):
+                weight = float(shirt_grid[row, col])
+                if weight <= 0.02:
+                    continue
+                x_norm = ((col + 0.5) * pitch) / canvas_w
+                if region_at(x_norm, y_norm) != "body":
+                    continue
+                color = tile_rgb[row, col]
+                odraw.rectangle(
+                    (round(col * pitch), top, round((col + 1) * pitch), bottom),
+                    fill=(int(color[0]), int(color[1]), int(color[2]), int(round(255 * weight))),
+                )
+        image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
     draw = ImageDraw.Draw(image)
 
     for region, grid in grids.items():
@@ -186,7 +271,21 @@ def render(grids: dict[str, np.ndarray]) -> Image.Image:
                     continue
                 value = float(tone[row, col])
                 radius = pitch * (radius_factor + 0.025 * value)
-                color = tuple(int(v) for v in colors[row, col])
+                color_arr = colors[row, col].astype(np.float32)
+                if shirt_grid is not None and region == "body":
+                    weight = float(shirt_grid[row, col])
+                    if weight > 0.02:
+                        radius = pitch * (
+                            (radius_factor + 0.025 * value) * (1.0 - weight)
+                            + (SHIRT_DOT[0] + SHIRT_DOT[1] * value) * weight
+                        )
+                        color_arr = np.minimum(
+                            color_arr
+                            * (1.0 + (SHIRT_SHINE - 1.0) * weight)
+                            * (1.0 + (SHIRT_GAIN - 1.0) * weight),
+                            255.0,
+                        )
+                color = tuple(int(v) for v in color_arr)
                 draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=color)
                 if float(grid[row, col]) > 0.52 and region != "background":
                     hi_r = radius * 0.13
@@ -215,9 +314,63 @@ def build_portrait(output: Path) -> None:
     soft = cv2.GaussianBlur(luminance, (0, 0), 26.0) * 0.62
     grids["background"] = sample_cells(soft, DENSITY["background"]["cols"])
     output.parent.mkdir(parents=True, exist_ok=True)
-    # The LED image uses a controlled palette; 128 colours with no dither keeps
-    # every LED edge clean, retains facial detail and cuts the PNG size by ~75%.
-    image = render(grids).quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+
+    mask = shirt_mask(crop)
+    cols = DENSITY["body"]["cols"]
+    rows = round(cols * OUT_H / OUT_W)
+    shirt_grid = np.clip(cv2.resize(mask, (cols, rows), interpolation=cv2.INTER_AREA), 0.0, 1.0)
+    base = render(grids)
+    fixed = render(grids, shirt_grid)
+
+    # Blend the corrected render into the shirt only, so the face, hair, beard,
+    # hands, trophy and backdrop stay pixel-identical to the base render.
+    alpha_mask = cv2.resize(mask, (OUT_W, OUT_H), interpolation=cv2.INTER_LINEAR)
+    alpha = cv2.GaussianBlur(alpha_mask, (0, 0), 2.5)
+    # No blend bleed outside the shirt mask: the trophy, hands and backdrop
+    # keep their exact original pixels.
+    alpha = np.clip(alpha, 0.0, 1.0) * (alpha_mask > 0.0)
+    alpha = alpha[..., None]
+    blended = (
+        np.asarray(base, dtype=np.float32) * (1.0 - alpha)
+        + np.asarray(fixed, dtype=np.float32) * alpha
+    )
+    blended_u8 = np.clip(blended + 0.5, 0.0, 255.0).astype(np.uint8)
+
+    # The LED image uses a controlled palette; no dither keeps every LED edge
+    # clean, retains facial detail and cuts the PNG size by ~75%. The palette
+    # comes from the base render plus a small set of shirt shades; shirt pixels
+    # snap to the nearest entry and every other pixel keeps the exact base
+    # palette index.
+    base_q = base.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    base_palette = base_q.getpalette()[: 128 * 3]
+    palette_rgb = np.array(base_palette, dtype=np.int32).reshape(128, 3)
+    indices = np.array(base_q, dtype=np.uint8)
+    shirt_px = alpha[..., 0] > 0.0
+    ys = np.where(shirt_px.any(axis=1))[0]
+    if ys.size:
+        rows_y = slice(int(ys[0]), int(ys[-1]) + 1)
+        shirt_rgb = blended_u8[rows_y][shirt_px[rows_y]]
+        # Extra shirt shades keep the smooth folds free of banding.
+        sample = Image.fromarray(shirt_rgb.reshape(1, -1, 3), "RGB")
+        extra = sample.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        extra_palette = extra.getpalette()[: 96 * 3]
+        extra_rgb = np.array(extra_palette, dtype=np.int32).reshape(96, 3)
+        palette_rgb = np.vstack([palette_rgb, extra_rgb])
+        rgb = blended_u8[rows_y].astype(np.int32)
+        best = np.zeros(rgb.shape[:2], dtype=np.uint8)
+        best_dist = np.full(rgb.shape[:2], np.iinfo(np.int64).max, dtype=np.int64)
+        for idx, color in enumerate(palette_rgb):
+            dist = ((rgb - color) ** 2).sum(axis=2)
+            closer = dist < best_dist
+            best[closer] = idx
+            best_dist[closer] = dist[closer]
+        area = shirt_px[rows_y]
+        indices[rows_y][area] = best[area]
+        full_palette = base_palette + extra_palette
+    else:
+        full_palette = base_palette
+    image = Image.frombytes("P", (OUT_W, OUT_H), indices.tobytes())
+    image.putpalette(full_palette)
     image.save(output, optimize=True)
     print(f"Wrote {output.relative_to(ROOT)} ({OUT_W}x{OUT_H}, {output.stat().st_size} bytes)")
 
