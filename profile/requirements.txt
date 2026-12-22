@@ -1,0 +1,7 @@
+# Build tools for the Dislike12 profile cards.
+# Portrait: Pillow + OpenCV + NumPy (deterministic image processing).
+# Cards: fontTools (subset JetBrains Mono, embedded as base64 in each SVG).
+Pillow>=11
+numpy>=2
+opencv-python-headless>=4.10
+fonttools>=4.55

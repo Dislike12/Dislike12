@@ -1,0 +1,89 @@
+{
+  "username": "Dislike12",
+  "shortName": "KAIF",
+  "fullName": "MOHD KAIF SHAIKH",
+  "handle": "@Dislike12",
+  "location": "MUMBAI, INDIA",
+  "kicker": "DEVELOPER · BUILDER · PROBLEM SOLVER",
+  "role": "Building developer tools, compilers and learning software",
+  "tagline": "I build tools that make code easier to explore and systems easier to understand.",
+  "aboutSub": "Clear scope · readable docs · reproducible checks",
+  "awardBadge": "BEST SOLUTION · INNOVATEYOU TECHATHON",
+  "focus": [
+    {
+      "title": "Developer tooling",
+      "text": "Small CLIs and local-first utilities for faster everyday engineering work."
+    },
+    {
+      "title": "Code intelligence",
+      "text": "Codebase graphs and focused context so AI tools read less and understand more."
+    },
+    {
+      "title": "Compilers & emulators",
+      "text": "Custom languages, assembly output and virtual CPUs for learning how machines run code."
+    },
+    {
+      "title": "Learning software",
+      "text": "Approachable tools and tests that turn hard systems topics into hands-on practice."
+    }
+  ],
+  "stack": [
+    { "name": "Python", "icon": "siPython", "caption": "language" },
+    { "name": "TypeScript", "icon": "siTypescript", "caption": "language" },
+    { "name": "JavaScript", "icon": "siJavascript", "caption": "language" },
+    { "name": "Rust", "icon": "siRust", "caption": "language" },
+    { "name": "C", "icon": "siC", "caption": "language" },
+    { "name": "React", "icon": "siReact", "caption": "ui" },
+    { "name": "Vite", "icon": "siVite", "caption": "build tool" },
+    { "name": "Git", "icon": "siGit", "caption": "version control" },
+    { "name": "GitHub Actions", "icon": "siGithubactions", "caption": "ci" },
+    { "name": "pytest", "icon": "siPytest", "caption": "testing" },
+    { "name": "unittest", "icon": "line:ut", "caption": "testing" },
+    { "name": "Ruff", "icon": "siRuff", "caption": "lint" }
+  ],
+  "projects": [
+    {
+      "name": "BrainGraph",
+      "url": "https://github.com/Dislike12/BrainGraph",
+      "description": "Local-first codebase graph memory that gives AI tools focused, source-grounded context.",
+      "language": "Python",
+      "tags": ["Code Intelligence", "CLI", "Graph"],
+      "glyph": "graph"
+    },
+    {
+      "name": "x86 Studio",
+      "url": "https://github.com/Dislike12/8086-V2.1",
+      "description": "Educational 8086 IDE: write a custom language, view the assembly and run it on a virtual CPU.",
+      "language": "TypeScript",
+      "tags": ["React", "Emulator", "Education"],
+      "glyph": "cpu"
+    },
+    {
+      "name": "Python Project Lab",
+      "url": "https://github.com/Dislike12/python",
+      "description": "Self-contained Python CLI projects with tests, Ruff lint and CI on Python 3.10 to 3.12.",
+      "language": "Python",
+      "tags": ["CLI", "unittest", "Ruff"],
+      "glyph": "terminal"
+    },
+    {
+      "name": "Repo Checkup",
+      "url": "https://github.com/Dislike12/repo-checkup",
+      "description": "Local-only CLI checklist that checks a repository for common maintainer-readiness files.",
+      "language": "Python",
+      "tags": ["CLI", "pytest", "Ruff"],
+      "glyph": "check"
+    }
+  ],
+  "award": {
+    "title": "Best Solution",
+    "event": "InnovateYou Techathon",
+    "line1": "Awarded Best Solution at InnovateYou Techathon.",
+    "line2": "Holding the trophy in the photograph."
+  },
+  "links": [
+    { "name": "GitHub", "sub": "@Dislike12", "url": "https://github.com/Dislike12", "icon": "siGithub" },
+    { "name": "LinkedIn", "sub": "Mohd Kaif Shaikh", "url": "https://linkedin.com/in/mohd-kaif-shaikh-912868324", "icon": "line:in" },
+    { "name": "Email", "sub": "skaif2323@gmail.com", "url": "mailto:skaif2323@gmail.com", "icon": "siGmail" }
+  ]
+}

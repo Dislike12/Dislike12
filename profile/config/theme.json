@@ -1,0 +1,80 @@
+{
+  "palette": {
+    "name": "Royal Purple",
+    "tokens": {
+      "background": "#211044",
+      "background-secondary": "#2B1650",
+      "card-background": "#382060",
+      "card-background-light": "#493075",
+      "purple-primary": "#7446C8",
+      "purple-accent": "#A987ED",
+      "lavender": "#D9C8FA",
+      "gold-primary": "#E8BD62",
+      "gold-secondary": "#F5D995",
+      "text-primary": "#FFF9FF",
+      "text-secondary": "#D7C9EA",
+      "text-muted": "#B5A2CE",
+      "border": "#76559D"
+    }
+  },
+  "dark": {
+    "bg": "#211044",
+    "bgSecondary": "#2B1650",
+    "card": "#382060",
+    "cardLight": "#493075",
+    "border": "#76559D",
+    "borderSoft": "#5B3F86",
+    "text": "#FFF9FF",
+    "textSecondary": "#D7C9EA",
+    "muted": "#B5A2CE",
+    "accent": "#A987ED",
+    "accentStrong": "#7446C8",
+    "gold": "#E8BD62",
+    "goldSoft": "#F5D995",
+    "goldText": "#E8BD62",
+    "goldBorder": "#C99A45",
+    "levels": ["#2B1650", "#493075", "#7446C8", "#A987ED", "#E8BD62"],
+    "shadow": "#12072A",
+    "glow": "#A987ED"
+  },
+  "light": {
+    "bg": "#F7F1FC",
+    "bgSecondary": "#EFE5FB",
+    "card": "#FFFFFF",
+    "cardLight": "#F3EAFB",
+    "border": "#CDB9E6",
+    "borderSoft": "#DFD2F0",
+    "text": "#241041",
+    "textSecondary": "#45306F",
+    "muted": "#6B578B",
+    "accent": "#6E3FC2",
+    "accentStrong": "#5B2FA8",
+    "gold": "#B07C1F",
+    "goldSoft": "#C99A3A",
+    "goldText": "#8E6112",
+    "goldBorder": "#C99A3A",
+    "levels": ["#EDE4F8", "#D2BCEF", "#A987ED", "#7446C8", "#4A238F"],
+    "shadow": "#CDB9E6",
+    "glow": "#7446C8"
+  },
+  "typography": {
+    "family": "JetBrains Mono",
+    "fallback": "ui-monospace, 'Courier New', monospace",
+    "weights": [400, 700]
+  },
+  "radii": {
+    "card": 26,
+    "tile": 16,
+    "chip": 6,
+    "frame": 22
+  },
+  "portrait": {
+    "source": "assets/original-photo-reference/kaif-trophy.webp",
+    "output": "assets/kaif-dot-portrait.png",
+    "crop": [198, 0, 1034, 1254],
+    "size": [1200, 1800],
+    "awardSource": "assets/original-photo-reference/kaif-trophy.webp",
+    "awardOutput": "assets/award/best-solution-award.png",
+    "awardCrop": [258, 826, 672, 1170]
+  }
+}
