@@ -104,9 +104,12 @@ SHIRT_EXCLUDE = [
 ]
 # Localized grading masks in normalized crop coordinates. They only choose
 # where a tonal curve applies; they never add, move or reshape pixels.
-NECK_POLY = [(0.435, 0.405), (0.615, 0.405), (0.610, 0.455), (0.585, 0.520),
-             (0.555, 0.575), (0.530, 0.600), (0.505, 0.565), (0.470, 0.505),
-             (0.445, 0.455)]
+# Follows the whole open collar: neck, inner collar rim and the V tip, so no
+# bright skin or rim pixels stay outside the neck grade.
+NECK_POLY = [(0.420, 0.418), (0.448, 0.404), (0.520, 0.408), (0.588, 0.397),
+             (0.618, 0.405), (0.636, 0.440), (0.636, 0.478), (0.614, 0.530),
+             (0.585, 0.578), (0.554, 0.616), (0.540, 0.614), (0.512, 0.574),
+             (0.478, 0.528), (0.443, 0.476), (0.423, 0.448)]
 THUMB_POLY = [(0.745, 0.730), (0.795, 0.730), (0.810, 0.775), (0.855, 0.790),
               (0.888, 0.830), (0.880, 0.900), (0.840, 0.915), (0.780, 0.920),
               (0.710, 0.905), (0.700, 0.860), (0.715, 0.815), (0.735, 0.800)]
@@ -134,7 +137,7 @@ CHANNEL_GAIN = {
 # tones.
 TONE_CURVE = {
     "shirt": (0.08, 0.62, 0.54, 0.45),
-    "neck": (0.08, 0.60, 0.44, 0.45),
+    "neck": (0.06, 0.56, 0.42, 0.44),
     "hand": (0.14, 0.55, 0.46, 0.45),
     "trophy": (0.10, 0.58, 0.50, 0.42),
 }
@@ -279,7 +282,9 @@ def region_masks(crop_bgr: np.ndarray) -> dict[str, np.ndarray]:
         cv2.fillPoly(m, [np.round(np.array(points, np.float32) * [w, h]).astype(np.int32)], 1)
         return m
 
-    neck = (poly(NECK_POLY) > 0) & (warm > 2)
+    # The neck polygon already follows the collar opening, so it is not gated
+    # by warmth; that keeps bright warm-lit skin and collar rim pixels inside.
+    neck = poly(NECK_POLY) > 0
     thumb = (poly(THUMB_POLY) > 0) & (warm > 6)
     hold = (poly(HOLD_POLY) > 0) & (warm > 6)
     hand = (thumb | hold).astype(np.uint8)
