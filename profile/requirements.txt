@@ -5,3 +5,6 @@ Pillow>=11
 numpy>=2
 opencv-python-headless>=4.10
 fonttools>=4.55
+# Hero animation capture (generate_hero.py): Chrome DevTools client.
+# A Google Chrome / Chromium binary is also required (set CHROME_BIN if needed).
+websocket-client>=1.7

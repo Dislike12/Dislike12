@@ -6,6 +6,10 @@ per-card subsetted JetBrains Mono embedded as base64, CSS keyframe motion that
 honours prefers-reduced-motion, and a matching light/dark pair. README.md uses
 <picture> elements with prefers-color-scheme sources.
 
+The animated Ace of Spades hero banner (header-*.gif and header-*.png) is built
+separately by profile/scripts/generate_hero.py; this script writes the README
+hero block that references those files and leaves the hero assets untouched.
+
 Data comes from profile/data/github.json (written by generate_stats.py).
 Theme tokens come from profile/config/theme.json.
 Content comes from profile/config/profile.json.
@@ -1214,12 +1218,18 @@ def picture(name: str, width: str, alt: str) -> str:
 
 
 def build_readme(alts: dict[str, str]) -> str:
+    # Animated Ace of Spades hero: one-time GIF intro (non-looping, holds final frame)
+    # with static PNG fallbacks for prefers-reduced-motion and mobile/theme switching.
     hero = (
         "<picture>\n"
-        '  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.svg">\n'
-        '  <source media="(max-width: 720px)" srcset="profile/cards/header-mobile-light.svg">\n'
-        '  <source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.svg">\n'
-        f'  <img src="profile/cards/header-light.svg" width="100%" alt="{esc(alts["header"])}">\n'
+        '  <source media="(max-width: 720px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.png">\n'
+        '  <source media="(max-width: 720px) and (prefers-reduced-motion: reduce)" srcset="profile/cards/header-mobile-light.png">\n'
+        '  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.gif">\n'
+        '  <source media="(max-width: 720px)" srcset="profile/cards/header-mobile-light.gif">\n'
+        '  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="profile/cards/header-dark.png">\n'
+        '  <source media="(prefers-reduced-motion: reduce)" srcset="profile/cards/header-light.png">\n'
+        '  <source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.gif">\n'
+        f'  <img src="profile/cards/header-light.gif" width="100%" alt="{esc(alts["header"])}">\n'
         "</picture>"
     )
 
@@ -1243,7 +1253,7 @@ def build_readme(alts: dict[str, str]) -> str:
     projects = PROFILE["projects"]
     links = PROFILE["links"]
     sections = [
-        "<!-- Royal Purple profile README. Every card is a self-hosted SVG in profile/cards/ with light and dark variants. Regenerate with profile/scripts/generate_cards.py. -->",
+        "<!-- Royal Purple profile README. Cards are self-hosted SVG in profile/cards/ with light and dark variants. The Ace of Spades hero intro (header-*.gif, header-*.png) is built by profile/scripts/generate_hero.py; the other cards and this README are built by profile/scripts/generate_cards.py. -->",
         hero,
         picture("about", "100%", alts["about"]),
         picture("stack", "100%", alts["stack"]),
@@ -1300,8 +1310,8 @@ def main() -> None:
     links = PROFILE["links"]
 
     alts = {
-        "header": "Mohd Kaif Shaikh - royal purple LED dot-matrix portrait, developer introduction and Best Solution award",
-        "header-mobile": "Mohd Kaif Shaikh - mobile royal purple LED portrait and introduction",
+        "header": "Mohd Kaif Shaikh - Ace of Spades portrait card intro, royal purple and gold developer profile banner",
+        "header-mobile": "Mohd Kaif Shaikh - mobile Ace of Spades portrait card intro and developer profile banner",
         "about": "About Mohd Kaif: developer tooling, code intelligence, compilers and emulators, learning software",
         "stack": "Tools: " + ", ".join(item["name"] for item in PROFILE["stack"]),
         "stats": "GitHub stats: total contributions, pull requests, issues, stars and public repositories",
@@ -1316,9 +1326,8 @@ def main() -> None:
     for i, link in enumerate(links):
         alts[f"link-{i + 1}"] = f"{link['name']}: {link['sub']}"
 
+    # header / header-mobile are generated as animated GIF + static PNG by generate_hero.py.
     builders = [
-        ("header", lambda m: header_card(m, portrait_uri)),
-        ("header-mobile", lambda m: header_mobile_card(m, portrait_uri)),
         ("about", about_card),
         ("stack", stack_card),
         ("stats", stats_card),
