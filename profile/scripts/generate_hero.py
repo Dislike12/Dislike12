@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Build the animated Ace of Spades hero banner for the Dislike12 profile.
 
-The hero is a self-hosted, finite animation:
+The hero is a self-hosted, finite, cinematic-pacing animation (~9.5s to final):
 
-  * 0.00-0.40s  card back appears
-  * 0.40-0.90s  3D card flip around the vertical axis
-  * 0.90-1.20s  portrait card settles: sheen sweep, gold border, A(spade) indices
-  * 1.20-2.00s  right side reveals: hello line, KAIF dot-matrix name, full name,
-                tagline, achievement badge and four skill cards
-  * 2.00-4.00s  final state holds; only the KAIF dots carry a short subtle
-                shimmer, then the last frame is held forever (GIF has no loop
-                extension, so browsers play it once and keep the final frame)
+  * 0.00-1.20s  card back fades in smoothly and holds
+  * 1.20-2.70s  3D card flip around the vertical axis (smooth ease in/out)
+  * 2.70-3.70s  portrait reveal: brightness lifts, sheen sweeps, gold border
+                and A(spade) indices appear gradually
+  * 3.70-4.00s  brief hold on the completed portrait card (static from here)
+  * 4.00-5.30s  hello line types in and the KAIF dot-matrix letters light up
+  * 5.30-6.50s  full name, tagline and achievement badge reveal in sequence
+  * 6.50-7.50s  four skill cards reveal with subtle staggered motion
+  * 7.50-9.50s  final composition hold; only the KAIF dots carry a short
+                subtle shimmer, then the last frame is held forever (GIF has
+                no loop extension, so browsers play it once and keep the frame)
 
 Outputs per theme and size (written to --out-dir, default profile/cards):
   header-dark.gif / header-light.gif                 1024x608  desktop intro
@@ -58,17 +61,46 @@ FONT_BOLD = (ROOT / "profile" / "fonts" / "JetBrainsMono-Bold.ttf").read_bytes()
 VARIANTS = ("desktop-dark", "desktop-light", "mobile-dark", "mobile-light")
 
 SCHEDULE: list[tuple[float, int]] = []
-for _i in range(8):                      # Scene 1: card back appears
-    SCHEDULE.append((round(_i * 0.05, 3), 50))
-for _k in range(17):                     # Scene 2: 3D flip, 0.40 -> 0.90
-    SCHEDULE.append((round(0.40 + _k * 0.03, 3), 20 if _k == 16 else 30))
-for _i in range(6):                      # Scene 3: portrait reveal, 0.90 -> 1.20
-    SCHEDULE.append((round(0.90 + _i * 0.05, 3), 50))
-for _i in range(16):                     # Scene 4: details reveal, 1.20 -> 2.00
-    SCHEDULE.append((round(1.20 + _i * 0.05, 3), 50))
-for _i in range(20):                     # Scene 5: short KAIF shimmer, 2.00 -> 4.00
-    SCHEDULE.append((round(2.00 + _i * 0.10, 3), 100))
-SCHEDULE.append((4.00, 2000))            # Held final frame (GIF does not loop)
+for _i in range(12):                     # Scene 1: card back appears, 0.00 -> 1.20
+    SCHEDULE.append((round(_i * 0.10, 3), 100))
+
+# Scene 2: 3D flip, 1.20 -> 2.70 with ease-in/out sine rotation.
+# Adaptive sampling: 100 ms frames near the slow ends (small angle steps),
+# 50-70 ms frames in the faster middle (~20 fps). Smooth, no redundant frames.
+def _flip_angle_ms(ms: int) -> float:
+    raw = min(1.0, max(0.0, (ms / 1000.0 - 1.20) / 1.50))
+    return 180.0 * (0.5 - 0.5 * math.cos(math.pi * raw))
+
+_flip_ms = [1200]
+while _flip_ms[-1] < 2700:
+    _cur = _flip_ms[-1]
+    _a0 = _flip_angle_ms(_cur)
+    _chosen = None
+    for _step in (100, 70, 60, 50):
+        _nxt = min(2700, _cur + _step)
+        _da = _flip_angle_ms(_nxt) - _a0
+        if _step == 100 and _da > 6.0:
+            continue
+        if _da <= (6.0 if _step >= 100 else 10.2) or _nxt == 2700:
+            _chosen = _nxt
+            break
+    _flip_ms.append(_chosen if _chosen is not None else min(2700, _cur + 50))
+for _i in range(len(_flip_ms) - 1):
+    SCHEDULE.append((round(_flip_ms[_i] / 1000, 3), _flip_ms[_i + 1] - _flip_ms[_i]))
+
+for _i in range(13):                     # Scene 3: portrait reveal, 2.70 -> 3.70
+    SCHEDULE.append((round(2.70 + _i * 0.08, 3), 40 if _i == 12 else 80))
+for _i in range(3):                      # brief hold before text, 3.70 -> 4.00
+    SCHEDULE.append((round(3.70 + _i * 0.10, 3), 100))
+for _i in range(26):                     # hello typing + KAIF reveal, 4.00 -> 5.30
+    SCHEDULE.append((round(4.00 + _i * 0.05, 3), 50))
+for _i in range(24):                     # tagline + achievement, 5.30 -> 6.50
+    SCHEDULE.append((round(5.30 + _i * 0.05, 3), 50))
+for _i in range(20):                     # skill cards, 6.50 -> 7.50
+    SCHEDULE.append((round(6.50 + _i * 0.05, 3), 50))
+for _i in range(20):                     # final hold + KAIF shimmer, 7.50 -> 9.50
+    SCHEDULE.append((round(7.50 + _i * 0.10, 3), 100))
+SCHEDULE.append((9.50, 2000))            # Held final frame (GIF does not loop)
 
 # 5x7 LED font for the hero name, same glyphs as the existing cards.
 PIXEL = {
@@ -271,6 +303,7 @@ def front_face_html(layout: dict) -> str:
         f'</svg>'
         f'<div class="sheen" id="sheen"></div>'
         f'</div>'
+        f'<div class="shade" id="frontShade"></div>'
     )
 
 
@@ -311,6 +344,7 @@ def back_face_html(layout: dict) -> str:
         f'<svg class="ornament" viewBox="0 0 464 688" width="464" height="688" style="position:absolute;left:0;top:0;">'
         f'{card_or_defs(p)}{ornaments}</svg>'
         f'</div>'
+        f'<div class="shade" id="backShade"></div>'
     )
 
 
@@ -388,6 +422,7 @@ body{font-family:'JetBrains Mono', ui-monospace, 'Courier New', monospace; -webk
 .back-bg{position:absolute;inset:0;background:linear-gradient(140deg,#28144F 0%,#1A0B3A 52%,#26124D 100%);}
 .ornament{display:block;pointer-events:none;}
 .portrait-img{display:block;}
+.shade{position:absolute;inset:0;background:#0B0518;opacity:0;pointer-events:none;}
 .sheen{position:absolute;top:-90px;left:-160px;width:120px;height:880px;background:linear-gradient(90deg, rgba(255,244,214,0) 0%, rgba(255,244,214,.24) 35%, rgba(255,255,255,.48) 50%, rgba(255,244,214,.24) 65%, rgba(255,244,214,0) 100%);transform:skewX(-18deg) translateX(-120px);opacity:0;pointer-events:none;}
 .card-edge{position:absolute;top:calc(8px * var(--cs));height:calc(100% - 16px * var(--cs));width:calc(10px * var(--cs));left:50%;margin-left:calc(-5px * var(--cs));border-radius:calc(4px * var(--cs));background:linear-gradient(180deg,#7E5514 0%,#F2D28B 18%,#C99A45 48%,#F2D28B 78%,#7E5514 100%);backface-visibility:visible;}
 .card-edge.right{transform:translateX(calc(var(--cw)/2 - 1px)) rotateY(90deg);}
@@ -418,8 +453,8 @@ STAGE_JS = r"""
   const clamp01 = x => x < 0 ? 0 : (x > 1 ? 1 : x);
   const lerp = (a,b,t) => a + (b-a)*t;
   const eoc = x => { x = clamp01(x); return 1 - Math.pow(1-x, 3); };
+  const eios = x => { x = clamp01(x); return 0.5 - 0.5 * Math.cos(Math.PI * x); };
   const smooth = x => { x = clamp01(x); return x*x*(3-2*x); };
-  const easeBack = x => { x = clamp01(x); const c1 = 1.35, c3 = c1 + 1; return 1 + c3*Math.pow(x-1,3) + c1*Math.pow(x-1,2); };
   const css = arr => 'rgb(' + Math.round(arr[0]) + ',' + Math.round(arr[1]) + ',' + Math.round(arr[2]) + ')';
   const mix = (a,b,t) => [lerp(a[0],b[0],t), lerp(a[1],b[1],t), lerp(a[2],b[2],t)];
 
@@ -428,6 +463,8 @@ STAGE_JS = r"""
   const shadow = document.getElementById('cardShadow');
   const sheen = document.getElementById('sheen');
   const frontIndices = document.getElementById('frontIndices');
+  const backShade = document.getElementById('backShade');
+  const frontShade = document.getElementById('frontShade');
   const hello = document.getElementById('hello');
   const helloTxt = document.getElementById('helloTxt');
   const cursor = document.getElementById('helloCursor');
@@ -451,62 +488,76 @@ STAGE_JS = r"""
 
   function renderAt(t) {
     // ---------------- left card ----------------
-    const appearRaw = clamp01(t / 0.30);
-    const appear = eoc(t / 0.26);
-    const alpha = 0.24 + 0.76 * easeBack(clamp01(t / 0.28));
-    const sc = 0.90 + 0.10 * easeBack(appearRaw);
-    const yOff = 12 * (1 - eoc(t / 0.28));
-    const flipP = smooth((t - 0.40) / 0.50);
+    // Scene 1 (0.0-1.2s): smooth fade-in, gentle scale, no bounce.
+    const appearRaw = clamp01(t / 1.05);
+    const alpha = 0.08 + 0.92 * eios(appearRaw);
+    const sc = 0.94 + 0.06 * eoc(appearRaw);
+    const yOff = 10 * (1 - eoc(appearRaw));
+    // Scene 2 (1.2-2.7s): smooth ease-in/out rotation, no abrupt acceleration.
+    const flipRaw = clamp01((t - 1.20) / 1.50);
+    const flipP = eios(flipRaw);
     const angle = 180 * flipP;
     const rad = angle * Math.PI / 180;
     const cosAbs = Math.abs(Math.cos(rad));
     card3d.style.transform = 'translateY(' + yOff.toFixed(2) + 'px) scale(' + sc.toFixed(4) + ') rotateY(' + angle.toFixed(2) + 'deg)';
-    if (t > 0.40 && t < 0.90) {
-      const b = 0.70 + 0.30 * Math.pow(cosAbs, 0.65);
-      card3d.style.filter = 'brightness(' + b.toFixed(3) + ')';
-    } else {
-      card3d.style.filter = 'none';
+    // Face shading uses overlay divs inside each face (not a filter on card3d,
+    // because a CSS filter would flatten transform-style: preserve-3d and stop
+    // the front face from appearing during the second half of the flip).
+    let backShadeOp = 0;
+    let frontShadeOp = 0;
+    const shadeFromBrightness = b => clamp01((1 - b) / 0.94);
+    if (t > 1.20 && t <= 2.70) {
+      const cb = Math.pow(cosAbs, 0.65);
+      backShadeOp = shadeFromBrightness(0.68 + 0.32 * cb);
+      frontShadeOp = shadeFromBrightness(0.68 + 0.16 * cb);
+    } else if (t > 2.70 && t < 3.70) {
+      // Scene 3 (2.7-3.7s): portrait gradually brightens into view.
+      frontShadeOp = shadeFromBrightness(0.84 + 0.16 * eios(clamp01((t - 2.75) / 0.90)));
     }
+    backShade.style.opacity = backShadeOp.toFixed(3);
+    frontShade.style.opacity = frontShadeOp.toFixed(3);
+    backShade.style.display = backShadeOp > 0.001 ? 'block' : 'none';
+    frontShade.style.display = frontShadeOp > 0.001 ? 'block' : 'none';
     cardScene.style.opacity = clamp01(alpha);
     shadow.style.opacity = (clamp01(alpha) * CFG.shadowMax).toFixed(3);
     shadow.style.transform = 'scaleX(' + (0.55 + 0.45 * cosAbs).toFixed(3) + ')';
 
-    // Scene 3: gold portrait card settle
-    const q = clamp01((t - 0.95) / 0.23);
+    // Scene 3: sheen sweep and A(spade) indices fade in gradually (done by 3.7s).
+    const q = clamp01((t - 2.80) / 0.72);
     const sheenOp = Math.sin(Math.PI * q) * 0.82;
     sheen.style.opacity = sheenOp.toFixed(3);
-    sheen.style.transform = 'skewX(-18deg) translateX(' + lerp(-80, 600, eoc(q)).toFixed(2) + 'px)';
-    const idxP = eoc(clamp01((t - 0.93) / 0.17));
+    sheen.style.transform = 'skewX(-18deg) translateX(' + lerp(-80, 600, eios(q)).toFixed(2) + 'px)';
+    const idxP = eios(clamp01((t - 2.82) / 0.62));
     frontIndices.setAttribute('opacity', idxP.toFixed(3));
 
     // ---------------- right side ----------------
-    // 1. > Hello, I'm (typing)
-    const helloP = clamp01((t - 1.20) / 0.16);
+    // 1. > Hello, I'm (types in over 0.9s after the brief portrait hold)
+    const helloP = clamp01((t - 4.00) / 0.90);
     const nChars = Math.floor(helloP * helloFull.length + 1e-6);
     helloTxt.textContent = helloFull.slice(0, nChars);
-    hello.style.opacity = (t >= 1.20 ? 1 : 0);
-    cursor.style.opacity = (t >= 1.20 && t < 1.42) ? 1 : 0;
+    hello.style.opacity = (t >= 4.00 ? 1 : 0);
+    cursor.style.opacity = (t >= 4.00 && t < 5.05) ? 1 : 0;
 
-    // 2. KAIF dot-matrix
+    // 2. KAIF dot-matrix (dust 4.0-4.7s, letters 4.1-5.3s)
     for (const d of dust) {
       const col = +d.dataset.col, row = +d.dataset.row;
-      const p = eoc(clamp01((t - (1.22 + col * 0.005 + row * 0.005)) / 0.14));
+      const p = eios(clamp01((t - (4.00 + col * 0.012 + row * 0.010)) / 0.30));
       d.style.opacity = p.toFixed(3);
       d.style.transform = 'scale(' + (0.5 + 0.5 * p).toFixed(3) + ')';
     }
     let cyclePos = -99;
     let shimmer = 0;
-    if (t >= 2.0 && t < 4.0) {
+    if (t >= 7.7 && t < 9.3) {
       shimmer = 1;
-      const cycle = ((t - 2.0) / 1.0) % 1;
+      const cycle = ((t - 7.7) / 0.8) % 1;
       cyclePos = cycle * (CFG.nameCols + 14) - 7;
     }
     for (const d of letters) {
       const col = +d.dataset.col, row = +d.dataset.row;
-      const delay = 1.26 + col * 0.011 + row * 0.006;
-      const p = clamp01((t - delay) / 0.13);
+      const delay = 4.10 + col * 0.037 + row * 0.014;
+      const p = clamp01((t - delay) / 0.22);
       const show = eoc(p);
-      let flash = p > 0 && p < 1 ? Math.sin(Math.PI * p) * 0.9 : 0;
+      let flash = p > 0 && p < 1 ? Math.sin(Math.PI * p) * 0.85 : 0;
       let glow = 0;
       if (shimmer) {
         const axis = col + row * 0.55;
@@ -517,23 +568,24 @@ STAGE_JS = r"""
       const color = mix(CFG.goldRgb, CFG.hotRgb, level);
       d.style.background = css(color);
       d.style.opacity = show.toFixed(3);
-      const s = (0.4 + 0.6 * (p >= 1 ? 1 : easeBack(p))) * (1 + 0.085 * glow);
+      const s = (0.45 + 0.55 * (p >= 1 ? 1 : eoc(p))) * (1 + 0.085 * glow);
       d.style.transform = 'scale(' + s.toFixed(3) + ')';
     }
 
-    // 3-6. text, badge, skill cards
-    reveal(elFull, t, 1.56, 0.14, 9);
-    reveal(elKicker, t, 1.63, 0.14, 9);
-    reveal(elBadge, t, 1.70, 0.14, 10, 0.985);
-    const starts = [1.75, 1.792, 1.834, 1.876];
+    // 3-5. name, tagline and achievement badge (5.3-6.5s staggered)
+    reveal(elFull, t, 5.30, 0.42, 9);
+    reveal(elKicker, t, 5.62, 0.42, 9);
+    reveal(elBadge, t, 5.94, 0.46, 10, 0.99);
+    // 6. skill cards (6.5-7.5s, sequential subtle stagger)
+    const starts = [6.50, 6.655, 6.81, 6.965];
     for (let i = 0; i < elSkills.length; i++) {
-      reveal(elSkills[i], t, starts[i], 0.12, 12);
+      reveal(elSkills[i], t, starts[i], 0.47, 12);
     }
   }
 
   window.renderAt = renderAt;
   const params = new URLSearchParams(location.search);
-  const t0 = parseFloat(params.get('t') || '4.0');
+  const t0 = parseFloat(params.get('t') || '9.5');
   renderAt(t0);
   window.ready = document.fonts.ready.then(() => { renderAt(t0); return true; });
 })();
@@ -793,12 +845,12 @@ class Chrome:
 
 def encode_gif(frames: list[Image.Image], delays: list[int], out_path: Path) -> None:
     """Encode a finite, non-looping GIF with one shared adaptive palette."""
-    # Palette sample: final frame, card back frame and two flip frames.
-    picks = [0, 4, 10, 15, 21, len(frames) - 1]
+    # Palette sample: 16 frames spread across the whole intro plus the final frame.
+    picks = sorted({round(i * (len(frames) - 1) / 15) for i in range(16)} | {len(frames) - 1})
     thumbs = []
-    for idx in dict.fromkeys(picks):
+    for idx in picks:
         im = frames[idx]
-        thumbs.append(im.resize((max(1, im.width // 2), max(1, im.height // 2)), Image.Resampling.LANCZOS))
+        thumbs.append(im.resize((max(1, im.width // 3), max(1, im.height // 3)), Image.Resampling.LANCZOS))
     sample_w = max(t.width for t in thumbs)
     sample_h = sum(t.height for t in thumbs)
     montage = Image.new("RGB", (sample_w, sample_h))
@@ -905,7 +957,7 @@ def build_variant(variant: str, out_dir: Path, preview_dir: Path | None, keep_fr
             preview_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out_dir / png_name, preview_dir / f"{variant}-final.png")
             shutil.copyfile(out_dir / gif_name, preview_dir / f"{variant}-intro.gif")
-            times = [0.0, 0.2, 0.4, 0.52, 0.64, 0.76, 0.85, 0.90, 0.98, 1.06, 1.14, 1.25, 1.40, 1.55, 1.70, 1.85, 2.00, 2.50, 3.00, 4.00]
+            times = [0.20, 0.65, 1.10, 1.20, 1.60, 2.00, 2.40, 2.68, 2.75, 3.00, 3.30, 3.65, 4.10, 4.60, 5.10, 5.40, 5.80, 6.20, 6.55, 7.00, 7.50, 8.40, 9.50]
             make_contact_sheet(native_frames, SCHEDULE, times, preview_dir / f"{variant}-contact.png")
         if keep_frames is not None:
             keep_frames.mkdir(parents=True, exist_ok=True)

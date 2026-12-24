@@ -9,9 +9,9 @@ Checks:
   5. Statistics agree: total contributions is identical in data, stats card and
      contribution graph card; language percentages are consistent.
   6. No secrets or tokens are present in tracked text files.
-  7. The Ace of Spades hero GIFs are finite, non-looping intros (0.0-2.0s intro,
-     short KAIF shimmer, then a held final frame matching the static PNG); the
-     portrait card area stays static from 2.0s onward.
+  7. The Ace of Spades hero GIFs are finite, non-looping intros (~9.5s to the
+     final composition, a short KAIF shimmer, then a held final frame matching
+     the static PNG); the portrait card area stays static from 3.6s onward.
   8. Optional --check-links verifies external URLs (network).
 
 Usage:
@@ -203,9 +203,9 @@ def check_hero() -> None:
             total_dur = frames[-1][0] + int(gif.info.get("duration", 0))
             if n_frames < 40:
                 fail(f"{gif_path.name}: too few frames ({n_frames})")
-            if not (5000 <= total_dur <= 7000):
+            if not (11000 <= total_dur <= 12000):
                 fail(f"{gif_path.name}: unexpected total duration {total_dur} ms")
-            if gif_path.stat().st_size > 3_500_000:
+            if gif_path.stat().st_size > 4_800_000:
                 fail(f"{gif_path.name}: GIF too large ({gif_path.stat().st_size} bytes)")
             total_gif += gif_path.stat().st_size
 
@@ -215,35 +215,36 @@ def check_hero() -> None:
             if _mean_diff(last, static_resized) > 8.0:
                 fail(f"{gif_path.name}: final GIF frame differs from static PNG fallback")
 
-            # 2. The intro completes and everything is frozen once the shimmer ends (~4.0s).
-            settled = [im for t, im in frames if t >= 4000]
+            # 2. The intro completes and everything is frozen once the shimmer ends (~9.3s).
+            settled = [im for t, im in frames if t >= 9300]
             if not settled:
-                fail(f"{gif_path.name}: no settled frames after 4.2s")
+                fail(f"{gif_path.name}: no settled frames after 9.3s")
             else:
                 for im in settled:
-                    if ImageChops.difference(im, last).getbbox() is not None:
-                        fail(f"{gif_path.name}: frame after 4.2s differs from final held frame")
+                    # Allow a tiny GIF quantization leftover (mean < 0.05).
+                    if _mean_diff(im, last) > 0.05:
+                        fail(f"{gif_path.name}: frame after 9.3s differs from final held frame")
                         break
 
-            # 3. From 2.0s onward the portrait card area must stay completely static.
+            # 3. From 3.6s onward the portrait card area must stay completely static.
             box = HERO_CARD_CROP[stem]
             final_card = last.crop(box)
-            after_intro = [im for t, im in frames if t >= 2000]
+            after_intro = [im for t, im in frames if t >= 3600]
             for im in after_intro:
                 if ImageChops.difference(im.crop(box), final_card).getbbox() is not None:
-                    fail(f"{gif_path.name}: portrait card area changes after 2.0s")
+                    fail(f"{gif_path.name}: portrait card area changes after 3.6s")
                     break
 
-            # 4. The KAIF name keeps a subtle independent shimmer after 2.0s, then settles.
+            # 4. The KAIF name keeps a subtle independent shimmer during the final hold (7.7-9.3s), then settles.
             name_region = (box[2] + 5, 30, gif.size[0] - 10, 230) if stem == "header" else (40, 500, gif.size[0] - 40, 605)
             shimmer_seen = False
             for t, im in frames:
-                if 2400 <= t <= 3600:
+                if 7800 <= t <= 9200:
                     if _mean_diff(im.crop(name_region), last.crop(name_region)) > 0.15:
                         shimmer_seen = True
                         break
             if not shimmer_seen:
-                fail(f"{gif_path.name}: KAIF name shimmer not found in 2.4-3.6s window")
+                fail(f"{gif_path.name}: KAIF name shimmer not found in 7.8-9.2s window")
         notes.append(f"Hero {stem}: {n_frames} GIF frames, static PNG fallback")
     notes.append(f"Hero GIF total size: {total_gif/1024:.0f} KiB")
 
