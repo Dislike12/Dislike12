@@ -9,10 +9,11 @@ Checks:
   5. Statistics agree: total contributions is identical in data, stats card and
      contribution graph card; language percentages are consistent.
   6. No secrets or tokens are present in tracked text files.
-  7. The Ace of Spades hero GIFs are finite, non-looping intros (~8.95s to the
-     final composition, a 2s final hold with a short KAIF shimmer, then a held
-     final frame matching the static PNG); the portrait card area stays static
-     from 3.9s onward.
+  7. The Ace of Spades hero SVGs are pure SVG/CSS intros: the approved card
+     flip/portrait timeline, KAIF LED dots reveal left-to-right and stay lit,
+     the light sweep crosses the full name only after the reveal and repeats
+     every 12s, IDs are unique, no scripts are embedded, and reduced-motion
+     renders the static final composition (PNG fallback checked too).
   8. Optional --check-links verifies external URLs (network).
 
 Usage:
@@ -30,7 +31,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 CARDS = ROOT / "profile" / "cards"
@@ -43,10 +44,18 @@ REQUIRED_CARDS = [
     "link-1", "link-2", "link-3", "footer",
 ]
 
-# Animated hero outputs built by generate_hero.py: GIF intro + static PNG fallback.
-HERO_PNG_SIZE = {"header": (1280, 760), "header-mobile": (640, 1160)}
-HERO_GIF_SIZE = {"header": (1024, 608), "header-mobile": (512, 928)}
-HERO_CARD_CROP = {"header": (32, 29, 404, 580), "header-mobile": (98, 20, 414, 486)}
+# Animated hero outputs built by generate_cards.py: SVG intro + static PNG fallback.
+HERO_SIZE = {"header": (1280, 760), "header-mobile": (640, 1160)}
+HEADER_NAME_CELLS = {
+    "header": dict(cell=16.5, gap=3.3, pad=2, name="KAIF"),
+    "header-mobile": dict(cell=12.2, gap=2.6, pad=2, name="KAIF"),
+}
+HEADER_PIXEL = {
+    "K": ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "I": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
+    "F": ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+}
 
 errors: list[str] = []
 notes: list[str] = []
@@ -79,14 +88,12 @@ def check_files() -> None:
             path = CARDS / f"{name}-{mode}.svg"
             if not path.exists():
                 fail(f"missing card: {path.relative_to(ROOT)}")
-    for stem in HERO_GIF_SIZE:
+    for stem in HERO_SIZE:
         for mode in ("dark", "light"):
-            for ext in ("gif", "png"):
+            for ext in ("svg", "png"):
                 path = CARDS / f"{stem}-{mode}.{ext}"
                 if not path.exists():
                     fail(f"missing hero asset: {path.relative_to(ROOT)}")
-    for stale in sorted(CARDS.glob("header-*.svg")):
-        fail(f"stale header SVG should be removed: {stale.relative_to(ROOT)}")
 
 
 def check_svgs() -> None:
@@ -108,6 +115,12 @@ def check_svgs() -> None:
         text = svg.read_text(encoding="utf-8")
         if re.search(r'(href|srcset?)\s*=\s*["\']https?://', text):
             fail(f"{svg.name}: contains an external URL reference")
+        if "<script" in text.lower():
+            fail(f"{svg.name}: contains a <script> element")
+        ids = re.findall(r'\bid="([^"]+)"', text)
+        duplicate_ids = sorted({item for item in ids if ids.count(item) > 1})
+        if duplicate_ids:
+            fail(f"{svg.name}: duplicate SVG ids: {', '.join(duplicate_ids)}")
         if "SAMPLE DATA" in text or "lorem" in text.lower():
             fail(f"{svg.name}: contains placeholder data")
         if svg.stat().st_size > 9 * 1024 * 1024:
@@ -158,96 +171,138 @@ def check_readme() -> None:
             fail("README <picture> without dark theme source")
         if "<img " not in block or "alt=" not in block:
             fail("README <picture> without img/alt")
+    if re.search(r"profile/cards/header[^\"']*\.gif", text):
+        fail("README still references legacy hero GIFs instead of SVG headers")
+    for name in ("header-dark.svg", "header-light.svg", "header-mobile-dark.svg", "header-mobile-light.svg"):
+        if name not in text:
+            fail(f"README does not reference {name}")
+    if not re.search(r'media="\(prefers-reduced-motion: reduce\)" srcset="profile/cards/header-light\.png"', text):
+        fail("README missing reduced-motion light PNG fallback for the hero")
     notes.append(f"README checked: {len(refs)} local references, {len(pictures)} picture blocks")
 
 
-def _gif_frames_with_times(path: Path) -> list[tuple[int, Image.Image]]:
-    im = Image.open(path)
-    frames: list[tuple[int, Image.Image]] = []
-    t = 0
-    for i in range(im.n_frames):
-        im.seek(i)
-        dur = int(im.info.get("duration", 0))
-        frames.append((t, im.convert("RGB").copy()))
-        t += dur
-    return frames
-
-
-def _mean_diff(a: Image.Image, b: Image.Image) -> float:
-    diff = ImageChops.difference(a, b)
-    return sum(ImageStat.Stat(diff).mean) / 3
+def _expected_name_geometry(stem: str) -> tuple[int, float, int]:
+    spec = HEADER_NAME_CELLS[stem]
+    name = spec["name"]
+    letters = [HEADER_PIXEL[ch] for ch in name]
+    cols = len(letters) * 5 + (len(letters) - 1)
+    active = sum(row.count("#") for glyph in letters for row in glyph)
+    step = spec["cell"] + spec["gap"]
+    width = (cols + spec["pad"] * 2) * step - spec["gap"]
+    total_cells = (cols + spec["pad"] * 2) * 7
+    return active, width, total_cells - active
 
 
 def check_hero() -> None:
-    total_gif = 0
-    for stem, gif_size in HERO_GIF_SIZE.items():
-        n_frames = 0
+    for stem, size in HERO_SIZE.items():
+        active_dots, name_width, dust_dots = _expected_name_geometry(stem)
+        travel = round(name_width + 40, 2)
         for mode in ("dark", "light"):
-            gif_path = CARDS / f"{stem}-{mode}.gif"
+            svg_path = CARDS / f"{stem}-{mode}.svg"
             png_path = CARDS / f"{stem}-{mode}.png"
-            if not gif_path.exists() or not png_path.exists():
+            if not svg_path.exists() or not png_path.exists():
                 continue
+            text = svg_path.read_text(encoding="utf-8")
+            root = ET.fromstring(text)
+            if (root.get("width"), root.get("height")) != (str(size[0]), str(size[1])):
+                fail(f"{svg_path.name}: expected size {size}, got {(root.get('width'), root.get('height'))}")
             png = Image.open(png_path)
-            if png.size != HERO_PNG_SIZE[stem]:
-                fail(f"{png_path.name}: expected static size {HERO_PNG_SIZE[stem]}, got {png.size}")
+            if png.size != size:
+                fail(f"{png_path.name}: expected static size {size}, got {png.size}")
             if png_path.stat().st_size > 1_500_000:
                 fail(f"{png_path.name}: static fallback too large ({png_path.stat().st_size} bytes)")
 
-            gif = Image.open(gif_path)
-            if gif.size != gif_size:
-                fail(f"{gif_path.name}: expected GIF size {gif_size}, got {gif.size}")
-            if "loop" in gif.info:
-                fail(f"{gif_path.name}: GIF must not have a loop extension (intro must play once)")
-            frames = _gif_frames_with_times(gif_path)
-            n_frames = len(frames)
-            gif.seek(n_frames - 1)
-            total_dur = frames[-1][0] + int(gif.info.get("duration", 0))
-            if n_frames < 40:
-                fail(f"{gif_path.name}: too few frames ({n_frames})")
-            if not (12000 <= total_dur <= 13500):
-                fail(f"{gif_path.name}: unexpected total duration {total_dur} ms")
-            if gif_path.stat().st_size > 4_800_000:
-                fail(f"{gif_path.name}: GIF too large ({gif_path.stat().st_size} bytes)")
-            total_gif += gif_path.stat().st_size
+            required_css = [
+                "@media (prefers-reduced-motion: no-preference){",
+                "#heroCardWrap{animation:heroFadeIn 1.05s cubic-bezier(.37,0,.63,1) 0s both}",
+                "#heroFaceBack{animation:heroBackFlip 1.5s linear 1.2s both}",
+                "#heroFaceFront{animation:heroFrontFlip 1.5s linear 1.2s both}",
+                "#heroFrontShade{animation:heroFrontShade 3.9s linear 0s both}",
+                "#heroFrontIndices{animation:heroIndices .7s cubic-bezier(.37,0,.63,1) 2.9s both}",
+                ".hero-sheen{animation:heroSheen .8s linear 2.85s both}",
+                "#heroName{animation:heroNameShow .01s linear 4.9s both}",
+                ".sweep{animation:sweep 12s linear 2.7s infinite both}",
+                ".hero-badge{animation:heroBadgeIn .7s cubic-bezier(.215,.61,.355,1) 7.05s both}",
+            ]
+            for needle in required_css:
+                if needle not in text:
+                    fail(f"{svg_path.name}: missing required hero CSS: {needle[:64]}")
+            for needle in (
+                "--d:6.100s;--u:0.350s",
+                "--d:6.450s;--u:0.600s",
+                "--d:7.750s;--y:12px",
+                "--d:8.050s;--y:12px",
+                "--d:8.350s;--y:12px",
+                "--d:8.650s;--y:12px",
+            ):
+                if needle not in text:
+                    fail(f"{svg_path.name}: hero sequence timing changed (missing {needle})")
+            if ".hero-front{opacity:1}" not in text or ".hero-back{opacity:0}" not in text:
+                fail(f"{svg_path.name}: reduced-motion final face state is missing")
+            if re.search(r"<script", text, flags=re.I):
+                fail(f"{svg_path.name}: script-dependent hero animation is not allowed")
 
-            last = frames[-1][1]
-            # 1. The held final frame matches the static PNG fallback.
-            static_resized = png.convert("RGB").resize(gif.size, Image.Resampling.LANCZOS)
-            if _mean_diff(last, static_resized) > 8.0:
-                fail(f"{gif_path.name}: final GIF frame differs from static PNG fallback")
+            # LED name: correct geometry, left-to-right stagger, persistent final state.
+            n_active = len(re.findall(r'class="nl"', text))
+            n_dust = len(re.findall(r'class="dust"', text))
+            if n_active != active_dots:
+                fail(f"{svg_path.name}: expected {active_dots} active LED dots, found {n_active}")
+            if n_dust != dust_dots:
+                fail(f"{svg_path.name}: expected {dust_dots} unlit background dots, found {n_dust}")
+            delays = [float(v) for v in re.findall(r'class="nl"[^>]*--d:([0-9.]+)s', text)]
+            if len(delays) != active_dots:
+                fail(f"{svg_path.name}: LED dots are missing staggered delays")
+            elif not delays or min(delays) < 4.9 or max(delays) + 0.28 > 6.1:
+                fail(f"{svg_path.name}: LED reveal timing is outside the KAIF reveal stage ({min(delays) if delays else 0}-{max(delays) + 0.28 if delays else 0:.2f}s)")
+            if len(set(round(d, 5) for d in delays)) < 10:
+                fail(f"{svg_path.name}: LED reveal is not staggered by horizontal column")
+            if not re.search(r"\.nl\{fill:#[0-9A-Fa-f]{6}\}", text):
+                fail(f"{svg_path.name}: LED dots lack a persistent base fill for reduced motion")
+            nl_in = re.search(r"@keyframes nlIn\{([^}]*\}[^}]*\}[^}]*\})", text)
+            if not nl_in or "opacity:1" not in nl_in.group(1):
+                fail(f"{svg_path.name}: nlIn must end in a visible LED state")
+            nl_glow = re.search(r"@keyframes nlGlow\{([^}]*\}[^}]*\}[^}]*\})", text)
+            if not nl_glow or "opacity:0" in nl_glow.group(1):
+                fail(f"{svg_path.name}: nlGlow must keep the name visible (no opacity:0)")
+            if "@keyframes nlGlow" in text and "opacity:1" not in nl_glow.group(1):
+                fail(f"{svg_path.name}: nlGlow must keep the LED dots illuminated")
+            if not re.search(r"\.nl\{animation-name:nlIn,nlGlow;animation-duration:\.28s,12s;", text):
+                fail(f"{svg_path.name}: LED animations must be finite reveal + 12s subtle glow")
 
-            # 2. The intro completes and everything is frozen once the shimmer ends (~10.75s).
-            settled = [im for t, im in frames if t >= 10750]
-            if not settled:
-                fail(f"{gif_path.name}: no settled frames after 10.75s")
+            # Sweep: transparent edges, brighter centre, full-name travel after reveal, 12s loop.
+            sweep_grad = re.search(r'<linearGradient id="sweepGrad".*?</linearGradient>', text, flags=re.S)
+            if not sweep_grad:
+                fail(f"{svg_path.name}: missing sweepGrad")
             else:
-                for im in settled:
-                    # Allow a tiny GIF quantization leftover (mean < 0.05).
-                    if _mean_diff(im, last) > 0.05:
-                        fail(f"{gif_path.name}: frame after 10.75s differs from final held frame")
-                        break
+                stops = re.findall(r'<stop offset="([0-9.]+)" stop-color="#[0-9A-Fa-f]{6}" stop-opacity="([0-9.]+)"/>', sweep_grad.group(0))
+                if len(stops) < 3 or stops[0][0] != "0" or stops[-1][0] != "1" or stops[0][1] != "0" or stops[-1][1] != "0":
+                    fail(f"{svg_path.name}: sweepGrad must have transparent edges")
+                mid = [float(op) for _, op in stops[1:-1]]
+                if not mid or max(mid) <= max(float(stops[0][1]), float(stops[-1][1])):
+                    fail(f"{svg_path.name}: sweepGrad needs a brighter centre highlight")
+            sweep_key = re.search(r"@keyframes sweep\{(.*?)\}\}", text)
+            if not sweep_key:
+                fail(f"{svg_path.name}: missing sweep keyframes")
+            else:
+                travels = re.findall(r"translateX\(([0-9.]+)px\)", sweep_key.group(1))
+                if not travels or any(abs(float(v) - travel) > 0.02 for v in travels):
+                    fail(f"{svg_path.name}: sweep travel {travels} does not cover the complete name ({travel}px)")
+                if "30%{opacity:0" not in sweep_key.group(1) or "52%,100%{opacity:0" not in sweep_key.group(1):
+                    fail(f"{svg_path.name}: sweep must fade in/out smoothly")
+            sweep_start = 2.7 + 0.30 * 12.0
+            if delays and sweep_start < max(delays) + 0.28:
+                fail(f"{svg_path.name}: sweep starts before the LED name is readable ({sweep_start:.2f}s)")
+        notes.append(f"Hero {stem}: SVG intro verified ({active_dots} LEDs, sweep travel {travel}px, 12s loop)")
 
-            # 3. From 3.9s onward the portrait card area must stay completely static.
-            box = HERO_CARD_CROP[stem]
-            final_card = last.crop(box)
-            after_intro = [im for t, im in frames if t >= 3900]
-            for im in after_intro:
-                if ImageChops.difference(im.crop(box), final_card).getbbox() is not None:
-                    fail(f"{gif_path.name}: portrait card area changes after 3.9s")
-                    break
+    for stem, size in HERO_SIZE.items():
+        for mode in ("dark", "light"):
+            png_path = CARDS / f"{stem}-{mode}.png"
+            if png_path.exists():
+                png = Image.open(png_path)
+                if png.size != size:
+                    fail(f"{png_path.name}: expected static size {size}, got {png.size}")
+    notes.append("Hero SVG pair checked: desktop/mobile dark/light, static PNG fallbacks")
 
-            # 4. The KAIF name keeps a subtle independent shimmer during the final hold (9.2-10.7s), then settles.
-            name_region = (box[2] + 5, 30, gif.size[0] - 10, 230) if stem == "header" else (40, 500, gif.size[0] - 40, 605)
-            shimmer_seen = False
-            for t, im in frames:
-                if 9200 <= t <= 10700:
-                    if _mean_diff(im.crop(name_region), last.crop(name_region)) > 0.15:
-                        shimmer_seen = True
-                        break
-            if not shimmer_seen:
-                fail(f"{gif_path.name}: KAIF name shimmer not found in 9.2-10.7s window")
-        notes.append(f"Hero {stem}: {n_frames} GIF frames, static PNG fallback")
-    notes.append(f"Hero GIF total size: {total_gif/1024:.0f} KiB")
 
 
 def check_stats() -> None:

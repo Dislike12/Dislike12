@@ -6,9 +6,11 @@ per-card subsetted JetBrains Mono embedded as base64, CSS keyframe motion that
 honours prefers-reduced-motion, and a matching light/dark pair. README.md uses
 <picture> elements with prefers-color-scheme sources.
 
-The animated Ace of Spades hero banner (header-*.gif and header-*.png) is built
-separately by profile/scripts/generate_hero.py; this script writes the README
-hero block that references those files and leaves the hero assets untouched.
+The animated Ace of Spades hero banner is built here as pure SVG/CSS for
+desktop and mobile in dark and light mode (header-*.svg), with static PNG
+fallbacks (header-*.png). Shared card faces, layout and skill metadata come
+from generate_hero.py. The legacy GIF renders remain in profile/cards/ as an
+archive of the finite intro and are not referenced by the README.
 
 Data comes from profile/data/github.json (written by generate_stats.py).
 Theme tokens come from profile/config/theme.json.
@@ -25,12 +27,16 @@ import base64
 import io
 import json
 import math
+import sys
 from pathlib import Path
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import generate_hero as hero  # shared hero layout, card faces and skill metadata
 PROFILE_DIR = ROOT / "profile"
 THEME = json.loads((PROFILE_DIR / "config" / "theme.json").read_text(encoding="utf-8"))
 PROFILE = json.loads((PROFILE_DIR / "config" / "profile.json").read_text(encoding="utf-8"))
@@ -480,27 +486,503 @@ def portrait_frame(card: Card, x: float, y: float, w: float, h: float, photo_uri
     )
 
 
-# ------------------------------------------------------------------ header cards
+# ------------------------------------------------------------------ SVG hero (header cards)
+
+def hero_baseline(top: float, size: float, line_height: float | None = None) -> float:
+    """Approximate the CSS text baseline for an absolutely positioned line."""
+    if line_height is not None:
+        return top + line_height / 2 + 0.36 * size
+    return top + 1.02 * size
+
+
+def sec(value: float) -> str:
+    return f"{value:.3f}s"
+
+
+def eios(value: float) -> float:
+    value = min(1.0, max(0.0, value))
+    return 0.5 - 0.5 * math.cos(math.pi * value)
+
+
+def hero_name_grid(card: Card, layout: dict, nx0: float, ny0: float) -> tuple[float, float]:
+    """KAIF LED matrix: staggered left-to-right reveal, persistent dots, periodic sweep."""
+    c = card.c
+    dark = card.mode == "dark"
+    cell = layout["cell"]
+    gap = layout["gap"]
+    step = cell + gap
+    name = PROFILE["shortName"].upper()[:8]
+    letters = [PIXEL.get(ch, PIXEL[" "]) for ch in name]
+    cols = len(letters) * 5 + (len(letters) - 1)
+    pad = 2
+    width = (cols + pad * 2) * step - gap
+    height = 7 * step - gap
+
+    active = "#E4D8FF" if dark else "#4F2790"
+    hot = "#F5D995" if dark else "#B07C1F"
+    dim = "#5B3F86" if dark else "#D2BCEF"
+    dust_hi = c["levels"][1]
+    dust_lo = c["levels"][0]
+
+    if dark:
+        sweep_stops = (
+            '<stop offset="0" stop-color="#FFF3D2" stop-opacity="0"/>'
+            '<stop offset=".25" stop-color="#F5D995" stop-opacity=".28"/>'
+            '<stop offset=".5" stop-color="#FFF6DC" stop-opacity=".72"/>'
+            '<stop offset=".75" stop-color="#F5D995" stop-opacity=".28"/>'
+            '<stop offset="1" stop-color="#FFF3D2" stop-opacity="0"/>'
+        )
+    else:
+        sweep_stops = (
+            '<stop offset="0" stop-color="#F2D28B" stop-opacity="0"/>'
+            '<stop offset=".25" stop-color="#E8BD62" stop-opacity=".2"/>'
+            '<stop offset=".5" stop-color="#D9AC5A" stop-opacity=".52"/>'
+            '<stop offset=".75" stop-color="#E8BD62" stop-opacity=".2"/>'
+            '<stop offset="1" stop-color="#F2D28B" stop-opacity="0"/>'
+        )
+    card.defs.append(
+        '<linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="0">' + sweep_stops + "</linearGradient>"
+    )
+
+    letter_at: set[tuple[int, int]] = set()
+    for li, glyph in enumerate(letters):
+        for row in range(7):
+            for col in range(5):
+                if glyph[row][col] == "#":
+                    letter_at.add((li * 6 + col, row))
+
+    css = (
+        ".nl,.dust{transform-box:fill-box;transform-origin:center}"
+        f".nl{{fill:{active}}}"
+        ".sweep{opacity:0}"
+        "@media (prefers-reduced-motion: no-preference){"
+        "@keyframes heroNameShow{0%{opacity:0}100%{opacity:1}}"
+        "#heroName{animation:heroNameShow .01s linear 4.9s both}"
+        "@keyframes nlIn{0%{fill:" + dim + ";opacity:.55;transform:scale(.72)}"
+        "55%{fill:" + hot + ";opacity:1;transform:scale(1.28)}"
+        "100%{fill:" + active + ";opacity:1;transform:scale(1)}}"
+        "@keyframes nlGlow{0%,14%{fill:" + active + ";opacity:1;transform:scale(1)}"
+        "18%{fill:" + hot + ";opacity:1;transform:scale(1.06)}"
+        "22%,100%{fill:" + active + ";opacity:1;transform:scale(1)}}"
+        ".nl{animation-name:nlIn,nlGlow;animation-duration:.28s,12s;"
+        "animation-timing-function:cubic-bezier(.25,.6,.3,1),ease-in-out;"
+        "animation-delay:var(--d),var(--p);animation-fill-mode:both,none;"
+        "animation-iteration-count:1,infinite}"
+        "@keyframes dustIn{0%{opacity:0;transform:scale(.5)}100%{opacity:1;transform:scale(1)}}"
+        ".dust{animation-name:dustIn;animation-duration:.22s;"
+        "animation-timing-function:cubic-bezier(.25,.6,.3,1);"
+        "animation-delay:var(--dd);animation-fill-mode:both}"
+        "@keyframes sweep{0%,30%{opacity:0;transform:translateX(0)}"
+        "33%{opacity:.55}49%{opacity:.45;transform:translateX(" + str(r(width + 40)) + "px)}"
+        "52%,100%{opacity:0;transform:translateX(" + str(r(width + 40)) + "px)}}"
+        ".sweep{animation:sweep 12s linear 2.7s infinite both}"
+        "}"
+    )
+    card.css.append(css)
+
+    rnd = rng_from(PROFILE["username"] + "-name")
+    parts = [f'<g id="heroName">']
+    for gx in range(-pad, cols + pad):
+        for row in range(7):
+            x = nx0 + (gx + pad) * step
+            y = ny0 + row * step
+            col_idx = gx + pad
+            if (gx, row) in letter_at:
+                delay = 4.9 + col_idx * 0.033 + row * 0.004
+                pulse = 6.5 + col_idx * 0.01
+                parts.append(
+                    f'<rect class="nl" x="{r(x)}" y="{r(y)}" width="{r(cell)}" height="{r(cell)}" '
+                    f'rx="{r(cell * 0.24)}" style="--d:{sec(delay)};--p:{sec(pulse)}"/>'
+                )
+            else:
+                roll = rnd()
+                fill = dust_hi if roll < 0.34 else dust_lo
+                delay = 4.9 + col_idx * 0.018 + row * 0.008
+                parts.append(
+                    f'<rect class="dust" x="{r(x)}" y="{r(y)}" width="{r(cell)}" height="{r(cell)}" '
+                    f'rx="{r(cell * 0.24)}" fill="{fill}" style="--dd:{sec(delay)}"/>'
+                )
+    parts.append(
+        f'<rect class="sweep" x="{r(nx0 - 55)}" y="{r(ny0 - 12)}" width="110" height="{r(height + 24)}" '
+        f'rx="10" fill="url(#sweepGrad)"/>'
+    )
+    parts.append("</g>")
+    card.add("".join(parts))
+    return width, height
+
+
+def hero_faces(card: Card, layout: dict, photo_uri: str) -> str:
+    c = card.c
+    for prefix in ("f", "b"):
+        block = hero.card_or_defs(prefix)
+        card.defs.append(block.removeprefix("<defs>").removesuffix("</defs>"))
+
+    card.track("ACE OF SPADES A")
+    card.defs.extend([
+        '<linearGradient id="cardBackBg" x1="0" y1="0" x2=".78" y2=".66">'
+        '<stop offset="0" stop-color="#28144F"/><stop offset=".52" stop-color="#1A0B3A"/>'
+        '<stop offset="1" stop-color="#26124D"/></linearGradient>',
+        '<linearGradient id="cardEdgeGrad" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0" stop-color="#7E5514"/><stop offset=".18" stop-color="#F2D28B"/>'
+        '<stop offset=".48" stop-color="#C99A45"/><stop offset=".78" stop-color="#F2D28B"/>'
+        '<stop offset="1" stop-color="#7E5514"/></linearGradient>',
+        '<linearGradient id="sheenGrad" x1="0" y1="0" x2="1" y2="0">'
+        '<stop offset="0" stop-color="#FFF4D6" stop-opacity="0"/>'
+        '<stop offset=".35" stop-color="#FFF4D6" stop-opacity=".24"/>'
+        '<stop offset=".5" stop-color="#FFFFFF" stop-opacity=".48"/>'
+        '<stop offset=".65" stop-color="#FFF4D6" stop-opacity=".24"/>'
+        '<stop offset="1" stop-color="#FFF4D6" stop-opacity="0"/></linearGradient>',
+        '<radialGradient id="cardShadowGrad" cx=".5" cy=".52" r=".72">'
+        '<stop offset="0" stop-color="#080314" stop-opacity=".72"/>'
+        '<stop offset=".583" stop-color="#080314" stop-opacity=".4"/>'
+        '<stop offset="1" stop-color="#080314" stop-opacity="0"/></radialGradient>',
+        '<clipPath id="cardClip"><rect x="0" y="0" width="464" height="688" rx="30"/></clipPath>',
+        '<clipPath id="portraitClip"><rect x="8" y="8" width="448" height="672" rx="22"/></clipPath>',
+        f'<linearGradient id="skillUnderline" x1="0" y1="0" x2="1" y2="0">'
+        f'<stop offset="0" stop-color="{c["gold"]}" stop-opacity="1"/>'
+        f'<stop offset="1" stop-color="{c["gold"]}" stop-opacity="0"/></linearGradient>',
+    ])
+
+    back = (
+        '<g id="heroFaceBack" class="hero-face hero-back">'
+        '<rect x="0" y="0" width="464" height="688" rx="30" fill="url(#cardBackBg)"/>'
+        '<g clip-path="url(#cardClip)">'
+        '<rect x="10" y="10" width="444" height="668" rx="23" fill="url(#bLattice)"/>'
+        '<rect x="1.4" y="1.4" width="461.2" height="685.2" rx="28.6" fill="none" stroke="url(#bGold)" stroke-width="2.6"/>'
+        '<rect x="18" y="18" width="428" height="652" rx="20" fill="none" stroke="url(#bGold)" stroke-opacity=".62" stroke-width="1.4"/>'
+        '<rect x="25" y="25" width="414" height="638" rx="16" fill="none" stroke="#F5D995" stroke-opacity=".24" stroke-width="1"/>'
+        '<use href="#bFiligreeDef"/><use href="#bFiligreeDef" transform="rotate(90 232 344)"/>'
+        '<use href="#bFiligreeDef" transform="rotate(180 232 344)"/><use href="#bFiligreeDef" transform="rotate(270 232 344)"/>'
+        '<path d="M142 94H208M256 94H322M142 604H208M256 604H322" stroke="url(#bGold)" stroke-width="1.3" stroke-opacity=".55" stroke-linecap="round"/>'
+        '<use href="#bStar" transform="translate(232 94) scale(.8)"/>'
+        '<use href="#bStar" transform="translate(232 604) scale(.8)"/>'
+        f'<rect x="134" y="90" width="7.5" height="7.5" rx="1" transform="rotate(45 137.75 93.75)" fill="{c["gold"]}"/>'
+        f'<rect x="322.5" y="90" width="7.5" height="7.5" rx="1" transform="rotate(45 326.25 93.75)" fill="{c["gold"]}"/>'
+        f'<rect x="134" y="600" width="7.5" height="7.5" rx="1" transform="rotate(45 137.75 603.75)" fill="{c["gold"]}"/>'
+        f'<rect x="322.5" y="600" width="7.5" height="7.5" rx="1" transform="rotate(45 326.25 603.75)" fill="{c["gold"]}"/>'
+        '<circle cx="232" cy="344" r="148" fill="#1A0B3A" fill-opacity=".55" stroke="url(#bGold)" stroke-opacity=".5" stroke-width="1.3"/>'
+        '<circle cx="232" cy="344" r="138" fill="none" stroke="url(#bGold)" stroke-width="1.9"/>'
+        '<circle cx="232" cy="344" r="129" fill="none" stroke="#F5D995" stroke-opacity=".38" stroke-width="1.1" stroke-dasharray="2 7" stroke-linecap="round"/>'
+        '<text x="232" y="283" font-family="Georgia, &apos;Noto Serif&apos;, &apos;Times New Roman&apos;, serif" font-size="74" text-anchor="middle" fill="url(#bGoldBright)">A</text>'
+        '<use href="#bSpade" transform="translate(166.4 292) scale(4.1)" fill="url(#bGoldBright)"/>'
+        '<text x="232" y="526" font-family="&apos;JetBrains Mono&apos;, monospace" font-size="10" letter-spacing="5.2" text-anchor="middle" fill="#E8BD62" opacity=".72">ACE OF SPADES</text>'
+        f'<g fill="{c["gold"]}" opacity=".7">'
+        '<rect x="54" y="340" width="8" height="8" rx="1.2" transform="rotate(45 58 344)"/>'
+        '<rect x="402" y="340" width="8" height="8" rx="1.2" transform="rotate(45 406 344)"/></g>'
+        + hero.stars_svg("b")
+        + '<rect id="heroBackShade" class="hero-shade" x="0" y="0" width="464" height="688" fill="#0B0518"/>'
+        '</g></g>'
+    )
+
+    front = (
+        '<g id="heroFaceFront" class="hero-face hero-front">'
+        '<rect x="0" y="0" width="464" height="688" rx="30" fill="#1A0B3A"/>'
+        '<g clip-path="url(#cardClip)">'
+        f'<image href="{photo_uri}" x="8" y="8" width="448" height="672" preserveAspectRatio="xMidYMid slice" clip-path="url(#portraitClip)"/>'
+        + hero.borders_svg("f")
+        + '<g id="heroFrontIndices" class="hero-indices">'
+        '<use href="#fAceIndex" opacity=".96"/>'
+        '<use href="#fAceIndex" transform="rotate(180 232 344)" opacity=".8"/></g>'
+        '<use href="#fFiligreeDef" opacity=".86"/>'
+        '<use href="#fFiligreeDef" transform="rotate(180 232 344)" opacity=".58"/>'
+        + hero.stars_svg("f")
+        + '<rect class="hero-sheen" x="-160" y="-90" width="120" height="880" fill="url(#sheenGrad)"/>'
+        '<rect id="heroFrontShade" class="hero-shade" x="0" y="0" width="464" height="688" fill="#0B0518"/>'
+        '</g></g>'
+    )
+    edge = (
+        '<g id="heroEdge" class="hero-edge">'
+        '<rect x="227" y="8" width="10" height="672" rx="4" fill="url(#cardEdgeGrad)"/></g>'
+    )
+    return back + front + edge
+
+
+def hero_flip_css(card: Card, layout: dict) -> str:
+    persp = layout["perspective"]
+    dark = card.mode == "dark"
+    shadow_max = 0.55 if dark else 0.34
+
+    back_stops: list[str] = []
+    for i in range(11):
+        p = i * 0.05
+        ang = 180 * eios(p)
+        back_stops.append(f"{r(p * 100)}%{{opacity:1;transform:perspective({persp}px) rotateY({r(ang)}deg)}}")
+    back_stops.append(f"50.01%{{opacity:0;transform:perspective({persp}px) rotateY(90deg)}}")
+    back_stops.append(f"100%{{opacity:0;transform:perspective({persp}px) rotateY(90deg)}}")
+
+    front_stops: list[str] = [
+        f"0%,50%{{opacity:0;transform:perspective({persp}px) rotateY(-90deg)}}",
+        f"50.01%{{opacity:1;transform:perspective({persp}px) rotateY(-90deg)}}",
+    ]
+    for i in range(11, 21):
+        p = i * 0.05
+        ang = -180 * (1 - eios(p))
+        front_stops.append(f"{r(p * 100)}%{{opacity:1;transform:perspective({persp}px) rotateY({r(ang)}deg)}}")
+
+    back_shade_stops: list[str] = []
+    for i in range(11):
+        p = i * 0.05
+        ang = math.pi * eios(p)
+        cb = abs(math.cos(ang)) ** 0.65
+        shade = max(0.0, min(1.0, (1 - (0.68 + 0.32 * cb)) / 0.94))
+        back_shade_stops.append(f"{r(p * 100)}%{{opacity:{r(shade)}}}")
+    back_shade_stops.append(f"50.01%,100%{{opacity:.34}}")
+
+    def front_shade_at(t: float) -> float:
+        if t <= 1.95:
+            p = min(1.0, max(0.0, (t - 1.20) / 1.50))
+            cb = abs(math.cos(math.pi * eios(p))) ** 0.65
+            return max(0.0, min(1.0, (1 - (0.68 + 0.16 * cb)) / 0.94))
+        if t <= 2.70:
+            p = min(1.0, max(0.0, (t - 1.20) / 1.50))
+            cb = abs(math.cos(math.pi * eios(p))) ** 0.65
+            return max(0.0, min(1.0, (1 - (0.68 + 0.16 * cb)) / 0.94))
+        if t < 3.90:
+            return 0.16 * (1 - eios((t - 2.70) / 1.20)) / 0.94
+        return 0.0
+
+    front_times = [0.0, 1.20, 1.95]
+    front_times += [round(1.95 + i * 0.075, 4) for i in range(1, 11)]
+    front_times += [round(2.80 + i * 0.10, 4) for i in range(11)]
+    front_times.append(3.90)
+    front_shade_stops = []
+    for t in sorted(set(front_times)):
+        front_shade_stops.append(f"{r(t / 3.90 * 100)}%{{opacity:{r(front_shade_at(t))}}}")
+
+    sheen_stops: list[str] = []
+    for i in range(11):
+        q = i * 0.1
+        op = math.sin(math.pi * q) * 0.82
+        x = -80 + (600 - (-80)) * eios(q)
+        sheen_stops.append(f"{r(q * 100)}%{{opacity:{r(op)};transform:translateX({r(x)}px) skewX(-18deg)}}")
+
+    shadow_stops: list[str] = []
+    for i in range(11):
+        p = i * 0.1
+        cb = abs(math.cos(math.pi * eios(p)))
+        shadow_stops.append(f"{r(p * 100)}%{{transform:scaleX({r(0.55 + 0.45 * cb)})}}")
+
+    css = "@media (prefers-reduced-motion: no-preference){"
+    css += (
+        "#heroFaceBack,#heroFaceFront,.hero-sheen,#heroShadowScale,#heroCardStage,"
+        ".hero-rise,.hero-badge,.hero-skill{transform-box:fill-box;transform-origin:center}"
+    )
+    css += "@keyframes heroFadeIn{0%{opacity:.08}100%{opacity:1}}"
+    css += "#heroCardWrap{animation:heroFadeIn 1.05s cubic-bezier(.37,0,.63,1) 0s both}"
+    css += "@keyframes heroCardIn{0%{transform:translateY(10px) scale(.94)}100%{transform:translateY(0) scale(1)}}"
+    css += "#heroCardStage{animation:heroCardIn 1.05s cubic-bezier(.215,.61,.355,1) 0s both}"
+    css += "@keyframes heroBackFlip{" + "".join(back_stops) + "}"
+    css += "#heroFaceBack{animation:heroBackFlip 1.5s linear 1.2s both}"
+    css += "@keyframes heroFrontFlip{" + "".join(front_stops) + "}"
+    css += "#heroFaceFront{animation:heroFrontFlip 1.5s linear 1.2s both}"
+    css += "@keyframes heroEdge{0%,44%{opacity:0}49%{opacity:1}51%{opacity:1}56%,100%{opacity:0}}"
+    css += "#heroEdge{animation:heroEdge 1.5s linear 1.2s both}"
+    css += "@keyframes heroBackShade{" + "".join(back_shade_stops) + "}"
+    css += "#heroBackShade{animation:heroBackShade 1.5s linear 1.2s both}"
+    css += "@keyframes heroFrontShade{" + "".join(front_shade_stops) + "}"
+    css += "#heroFrontShade{animation:heroFrontShade 3.9s linear 0s both}"
+    css += "@keyframes heroIndices{0%{opacity:0}100%{opacity:1}}"
+    css += "#heroFrontIndices{animation:heroIndices .7s cubic-bezier(.37,0,.63,1) 2.9s both}"
+    css += "@keyframes heroSheen{" + "".join(sheen_stops) + "}"
+    css += ".hero-sheen{animation:heroSheen .8s linear 2.85s both}"
+    css += "@keyframes heroShadowFlip{" + "".join(shadow_stops) + "}"
+    css += "#heroShadowScale{animation:heroShadowFlip 1.5s linear 1.2s both}"
+    css += "@keyframes heroPrompt{0%{opacity:0}100%{opacity:1}}"
+    css += ".hero-prompt{animation:heroPrompt .01s linear 4.4s both}"
+    css += "@keyframes heroCharIn{0%{opacity:0}100%{opacity:1}}"
+    css += ".hero-char{animation:heroCharIn .02s linear var(--d) both}"
+    css += "@keyframes heroCursorShow{0%,96%{opacity:1}100%{opacity:0}}"
+    css += ".hero-cursor{animation:heroCursorShow .5s linear 4.4s forwards}"
+    css += "@keyframes heroCursorMove{0%{transform:translateX(0)}100%{transform:translateX(var(--mx))}}"
+    css += ".hero-cursor-move{animation:heroCursorMove .5s steps(11,end) 4.4s forwards}"
+    css += "@keyframes heroRise{0%{opacity:0;transform:translateY(var(--y,9px))}100%{opacity:1;transform:translateY(0)}}"
+    css += ".hero-rise{animation:heroRise var(--u,.5s) cubic-bezier(.215,.61,.355,1) var(--d,0s) both}"
+    css += "@keyframes heroBadgeIn{0%{opacity:0;transform:translateY(10px) scale(.99)}100%{opacity:1;transform:translateY(0) scale(1)}}"
+    css += ".hero-badge{animation:heroBadgeIn .7s cubic-bezier(.215,.61,.355,1) 7.05s both}"
+    css += ".hero-skill{animation:heroRise .3s cubic-bezier(.215,.61,.355,1) var(--d) both}"
+    css += "}"
+    return css
+
+
+def build_header_svg(mode: str, photo_uri: str, size: str) -> str:
+    layout = hero.layout_for(f"{size}-{mode}")
+    c = layout["tokens"]
+    dark = mode == "dark"
+    center = layout["center_text"]
+    W, H = layout["W"], layout["H"]
+    card = Card(W, H, mode)
+    header_defs(card, ".76", ".16")
+    hero_surface(card)
+
+    shadow_max = 0.55 if dark else 0.34
+    card.add(
+        '<g id="heroCardWrap">'
+        f'<g transform="translate({layout["card_x"]} {layout["card_y"]})">'
+        f'<g id="heroShadowScale"><rect x="-10" y="18" width="{layout["card_w"] + 20}" height="{layout["card_h"] + 36}" '
+        f'fill="url(#cardShadowGrad)" opacity="{shadow_max}"/></g></g>'
+        f'<g transform="translate({layout["card_x"]} {layout["card_y"]})">'
+        f'<g id="heroCardStage"><g transform="scale({r(layout["card_scale"])})">'
+        + hero_faces(card, layout, photo_uri)
+        + '</g></g></g></g>'
+    )
+
+    # > Hello, I'm and cursor
+    char_w = layout["hello_size"] * 0.6
+    hello_x = layout["nx"] if not center else (W - 12 * char_w) / 2
+    hello_base = hero_baseline(layout["hello_y"], layout["hello_size"], 24)
+    hello_parts = [
+        card.text(hello_x, hello_base, ">", size=layout["hello_size"], weight=700, fill=c["gold"], cls="hero-prompt")
+    ]
+    full_hello = " Hello, I'm"
+    for k, ch in enumerate(full_hello):
+        if ch == " ":
+            continue
+        delay = 4.4 + (k + 1) * 0.5 / len(full_hello)
+        hello_parts.append(
+            card.text(
+                hello_x + (k + 1) * char_w, hello_base, ch,
+                size=layout["hello_size"], fill=c["text"], cls="hero-char", style=f"--d:{sec(delay)}",
+            )
+        )
+    hello_parts.append(
+        f'<g class="hero-cursor"><rect class="hero-cursor-move" x="{r(hello_x + char_w + 3)}" '
+        f'y="{r(hello_base - 15)}" width="9" height="18" rx="1" fill="{c["gold"]}" '
+        f'style="--mx:{r(len(full_hello) * char_w)}px"/></g>'
+    )
+    card.add("".join(hello_parts))
+
+    # KAIF LED matrix
+    hero_name_grid(card, layout, layout["grid_x"], layout["grid_y"])
+
+    # Full name and developer tagline
+    def line_block(
+        y: float, size_px: float, text: str, fill: str, *, weight: int = 400,
+        ls: float = 0, delay: float = 0.0, dur: float = 0.5, rise: float = 9,
+        line_height: float | None = None, cls: str = "hero-rise",
+    ) -> str:
+        x = W / 2 if center else layout["nx"]
+        anchor = "middle" if center else "start"
+        baseline = hero_baseline(y, size_px, line_height)
+        txt = card.text(x, baseline, text, size=size_px, weight=weight, fill=fill, anchor=anchor, ls=ls)
+        return f'<g class="{cls}" style="--d:{sec(delay)};--u:{sec(dur)};--y:{r(rise)}px">{txt}</g>'
+
+    card.add(line_block(layout["full_y"], layout["full_size"], PROFILE["fullName"], c["muted"],
+                        ls=layout["full_ls"], delay=6.10, dur=0.35, rise=9, line_height=21))
+    card.add(line_block(layout["kicker_y"], layout["kicker_size"], PROFILE["kicker"], c["goldText"],
+                        weight=700, ls=1.0 if not center else 0.7, delay=6.45, dur=0.60, rise=9, line_height=20))
+
+    # National Hackathon Winner badge
+    bx, by, bw, bh = layout["badge_x"], layout["badge_y"], layout["badge_w"], layout["badge_h"]
+    pad = layout["badge_pad"]
+    gap = 12 if not center else 9
+    icon = layout["badge_icon"]
+    icon_box = icon + 4
+    icon_x = bx + pad + icon_box / 2
+    icon_y = by + bh / 2
+    scale_icon = icon / 24
+    tro = hero.TROPHY_PATH.replace("currentColor", c["gold"])
+    main_text = "National Hackathon Winner"
+    sub_text = "Best Solution · InnovateYou Techathon"
+    badge_parts = [
+        '<g class="hero-badge">',
+        f'<rect x="{r(bx + 0.9)}" y="{r(by + 0.9)}" width="{r(bw - 1.8)}" height="{r(bh - 1.8)}" '
+        f'rx="{layout["badge_rx"]}" fill="{c["card"]}" stroke="{c["goldBorder"]}" stroke-width="1.8"/>',
+        f'<g transform="translate({r(icon_x - 12 * scale_icon)} {r(icon_y - 12 * scale_icon)}) scale({r(scale_icon)})">{tro}</g>',
+        card.text(
+            bx + pad + icon_box + gap, by + bh / 2 + 0.36 * layout["badge_main"],
+            main_text, size=layout["badge_main"], weight=700, fill=c["goldText"],
+            ls=0.7 if not center else 0.35,
+        ),
+        card.text(
+            bx + bw - pad, by + bh / 2 + 0.36 * layout["badge_sub"],
+            sub_text, size=layout["badge_sub"], fill=c["muted"], anchor="end",
+        ),
+        "</g>",
+    ]
+    card.add("".join(badge_parts))
+
+    # Four skill cards: same positions and staggered 7.75/8.05/8.35/8.65 timeline.
+    cols = layout["cols"]
+    cw = layout["card_w_skill"]
+    ch = layout["skill_h"]
+    sgap = layout["grid_gap"]
+    spad = layout["skill_pad"]
+    marker = layout["skill_marker"]
+    starts = [7.75, 8.05, 8.35, 8.65]
+    for i, (num, title, sub, kind) in enumerate(hero.SKILLS):
+        col = i % cols
+        row = i // cols
+        if center:
+            left = (W - (cols * cw + (cols - 1) * sgap)) / 2 + col * (cw + sgap)
+            top = layout["grid_top"] + row * (ch + sgap)
+        else:
+            left = layout["nx"] + col * (cw + sgap)
+            top = layout["grid_top"] + row * (ch + sgap)
+        ib_inset = 0.7
+        ib_x = left + cw - spad + 2 - layout["skill_icon"]
+        ib_y = top + layout["skill_icon_y"]
+        ib_size = layout["skill_icon"]
+        icx = ib_x + ib_size / 2
+        icy = ib_y + ib_size / 2
+        ic_px = round(ib_size * 0.62)
+        ic_scale = ic_px / 24
+        icon_svg = hero.SKILL_ICONS[kind]
+        skill_parts = [
+            f'<g class="hero-skill" style="--d:{sec(starts[i])};--y:12px">',
+            f'<rect x="{r(left + 0.8)}" y="{r(top + 0.8)}" width="{r(cw - 1.6)}" height="{r(ch - 1.6)}" '
+            f'rx="16" fill="{c["card"]}" stroke="{c["borderSoft"]}" stroke-width="1.6"/>',
+            f'<rect x="{r(left + spad)}" y="{r(top + spad + 2)}" width="{marker}" height="{marker}" rx="2" fill="{c["gold"]}"/>',
+            card.text(
+                left + spad + marker + 8, top + spad - 1 + 1.02 * layout["skill_index"], num,
+                size=layout["skill_index"], weight=700, fill=c["goldText"], ls=1.1,
+            ),
+            f'<rect x="{r(ib_x + ib_inset)}" y="{r(ib_y + ib_inset)}" width="{r(ib_size - 2 * ib_inset)}" '
+            f'height="{r(ib_size - 2 * ib_inset)}" rx="9" fill="none" stroke="{c["goldBorder"]}" stroke-width="1.4"/>',
+            f'<g transform="translate({r(icx - 12 * ic_scale)} {r(icy - 12 * ic_scale)}) scale({r(ic_scale)})" '
+            f'fill="none" stroke="{c["gold"]}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">{icon_svg}</g>',
+            card.text(left + spad, top + layout["skill_title_y"] + 1.02 * layout["skill_title"], title,
+                      size=layout["skill_title"], weight=700, fill=c["text"]),
+            card.text(left + spad, top + layout["skill_sub_y"] + 1.02 * layout["skill_sub"], sub,
+                      size=layout["skill_sub"], fill=c["muted"]),
+            f'<rect x="{r(left + spad)}" y="{r(top + ch - 14)}" width="{26 if not center else 22}" height="2" '
+            f'rx="1" fill="url(#skillUnderline)" opacity=".75"/>',
+            "</g>",
+        ]
+        card.add("".join(skill_parts))
+
+    base_css = (
+        ".hero-back{opacity:0}.hero-front{opacity:1}"
+        ".hero-shade,.hero-edge,.hero-sheen,.hero-cursor{opacity:0}"
+    )
+    card.css.append(base_css)
+    card.css.append(hero_flip_css(card, layout))
+    label = (
+        "Mohd Kaif Shaikh - Ace of Spades portrait card intro and KAIF LED name animation"
+        if not center else
+        "Mohd Kaif Shaikh - mobile Ace of Spades portrait card intro and KAIF LED name animation"
+    )
+    return card.finish(label)
+
+
+def header_card(mode: str, photo_uri: str) -> str:
+    return build_header_svg(mode, photo_uri, "desktop")
+
+
+def header_mobile_card(mode: str, photo_uri: str) -> str:
+    return build_header_svg(mode, photo_uri, "mobile")
+
+
+# ------------------------------------------------------------------ header surface
 
 def header_defs(card: Card, radial_cx: str, radial_cy: str) -> None:
     c = card.c
-    if card.mode == "dark":
+    dark = card.mode == "dark"
+    if dark:
         card.defs.append(
             '<linearGradient id="heroBg" x1="0" y1="0" x2="1" y2="1">'
             '<stop offset="0" stop-color="#2E1856"/>'
             '<stop offset=".52" stop-color="#211044"/>'
             '<stop offset="1" stop-color="#1B0C3C"/></linearGradient>'
-        )
-        card.defs.append(
-            f'<radialGradient id="heroGlow" cx="{radial_cx}" cy="{radial_cy}" r=".72">'
-            f'<stop offset="0" stop-color="{c["accentStrong"]}" stop-opacity=".42"/>'
-            f'<stop offset=".55" stop-color="{c["accentStrong"]}" stop-opacity=".12"/>'
-            f'<stop offset="1" stop-color="{c["accentStrong"]}" stop-opacity="0"/></radialGradient>'
-        )
-        card.defs.append(
-            '<radialGradient id="goldGlow" cx=".12" cy=".92" r=".6">'
-            f'<stop offset="0" stop-color="{c["gold"]}" stop-opacity=".16"/>'
-            f'<stop offset="1" stop-color="{c["gold"]}" stop-opacity="0"/></radialGradient>'
         )
     else:
         card.defs.append(
@@ -509,17 +991,26 @@ def header_defs(card: Card, radial_cx: str, radial_cy: str) -> None:
             '<stop offset=".52" stop-color="#F4EBFD"/>'
             '<stop offset="1" stop-color="#EADDFA"/></linearGradient>'
         )
-        card.defs.append(
-            f'<radialGradient id="heroGlow" cx="{radial_cx}" cy="{radial_cy}" r=".72">'
-            f'<stop offset="0" stop-color="{c["accent"]}" stop-opacity=".26"/>'
-            f'<stop offset=".55" stop-color="{c["accent"]}" stop-opacity=".08"/>'
-            f'<stop offset="1" stop-color="{c["accent"]}" stop-opacity="0"/></radialGradient>'
-        )
-        card.defs.append(
-            '<radialGradient id="goldGlow" cx=".12" cy=".92" r=".6">'
-            f'<stop offset="0" stop-color="{c["gold"]}" stop-opacity=".18"/>'
-            f'<stop offset="1" stop-color="{c["gold"]}" stop-opacity="0"/></radialGradient>'
-        )
+    # Match the stage CSS radial-gradient(circle at ..., farthest-corner) glows.
+    w, h = float(card.w), float(card.h)
+    pcx, pcy = float(radial_cx) * w, float(radial_cy) * h
+    pr = max(math.hypot(pcx - x, pcy - y) for x in (0.0, w) for y in (0.0, h)) * 0.72
+    gcx, gcy = 0.12 * w, 0.92 * h
+    gr = max(math.hypot(gcx - x, gcy - y) for x in (0.0, w) for y in (0.0, h)) * 0.62
+    accent = c["accentStrong"] if dark else c["accent"]
+    p1 = ".42" if dark else ".24"
+    p2 = ".12" if dark else ".08"
+    card.defs.append(
+        f'<radialGradient id="heroGlow" gradientUnits="userSpaceOnUse" cx="{r(pcx)}" cy="{r(pcy)}" r="{r(pr)}">'
+        f'<stop offset="0" stop-color="{accent}" stop-opacity="{p1}"/>'
+        f'<stop offset=".583" stop-color="{accent}" stop-opacity="{p2}"/>'
+        f'<stop offset="1" stop-color="{accent}" stop-opacity="0"/></radialGradient>'
+    )
+    card.defs.append(
+        f'<radialGradient id="goldGlow" gradientUnits="userSpaceOnUse" cx="{r(gcx)}" cy="{r(gcy)}" r="{r(gr)}">'
+        f'<stop offset="0" stop-color="{c["gold"]}" stop-opacity="{".14" if dark else ".16"}"/>'
+        f'<stop offset="1" stop-color="{c["gold"]}" stop-opacity="0"/></radialGradient>'
+    )
 
 
 def hero_surface(card: Card) -> None:
@@ -541,7 +1032,9 @@ def hero_surface(card: Card) -> None:
     )
 
 
-def header_card(mode: str, photo_uri: str) -> str:
+# Legacy pre-intro header generators are kept for reference only; the README
+# hero uses build_header_svg() through header_card()/header_mobile_card().
+def _legacy_header_card(mode: str, photo_uri: str) -> str:
     c = THEME[mode]
     T = 12
     card = Card(1280, 760, mode)
@@ -590,7 +1083,7 @@ def header_card(mode: str, photo_uri: str) -> str:
     return card.finish("Mohd Kaif Shaikh - royal purple LED dot-matrix portrait, developer introduction and Best Solution award")
 
 
-def header_mobile_card(mode: str, photo_uri: str) -> str:
+def _legacy_header_mobile_card(mode: str, photo_uri: str) -> str:
     c = THEME[mode]
     T = 12
     card = Card(640, 1040, mode)
@@ -1218,18 +1711,18 @@ def picture(name: str, width: str, alt: str) -> str:
 
 
 def build_readme(alts: dict[str, str]) -> str:
-    # Animated Ace of Spades hero: one-time GIF intro (non-looping, holds final frame)
-    # with static PNG fallbacks for prefers-reduced-motion and mobile/theme switching.
+    # Animated Ace of Spades hero: pure SVG/CSS intro with LED name reveal and
+    # recurring sweep; static PNG fallbacks for prefers-reduced-motion.
     hero = (
         "<picture>\n"
         '  <source media="(max-width: 720px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.png">\n'
         '  <source media="(max-width: 720px) and (prefers-reduced-motion: reduce)" srcset="profile/cards/header-mobile-light.png">\n'
-        '  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.gif">\n'
-        '  <source media="(max-width: 720px)" srcset="profile/cards/header-mobile-light.gif">\n'
+        '  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.svg">\n'
+        '  <source media="(max-width: 720px)" srcset="profile/cards/header-mobile-light.svg">\n'
         '  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="profile/cards/header-dark.png">\n'
         '  <source media="(prefers-reduced-motion: reduce)" srcset="profile/cards/header-light.png">\n'
-        '  <source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.gif">\n'
-        f'  <img src="profile/cards/header-light.gif" width="100%" alt="{esc(alts["header"])}">\n'
+        '  <source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.svg">\n'
+        f'  <img src="profile/cards/header-light.svg" width="100%" alt="{esc(alts["header"])}">\n'
         "</picture>"
     )
 
@@ -1253,7 +1746,7 @@ def build_readme(alts: dict[str, str]) -> str:
     projects = PROFILE["projects"]
     links = PROFILE["links"]
     sections = [
-        "<!-- Royal Purple profile README. Cards are self-hosted SVG in profile/cards/ with light and dark variants. The Ace of Spades hero intro (header-*.gif, header-*.png) is built by profile/scripts/generate_hero.py; the other cards and this README are built by profile/scripts/generate_cards.py. -->",
+        "<!-- Royal Purple profile README. Cards are self-hosted SVG in profile/cards/ with light and dark variants. The Ace of Spades hero intro (header-*.svg, header-*.png) is built by profile/scripts/generate_cards.py; the other cards and this README are also built by profile/scripts/generate_cards.py. -->",
         hero,
         picture("about", "100%", alts["about"]),
         picture("stack", "100%", alts["stack"]),
@@ -1326,8 +1819,10 @@ def main() -> None:
     for i, link in enumerate(links):
         alts[f"link-{i + 1}"] = f"{link['name']}: {link['sub']}"
 
-    # header / header-mobile are generated as animated GIF + static PNG by generate_hero.py.
+    # header / header-mobile are pure SVG/CSS hero cards; static PNG fallbacks are kept.
     builders = [
+        ("header", lambda m: header_card(m, portrait_uri)),
+        ("header-mobile", lambda m: header_mobile_card(m, portrait_uri)),
         ("about", about_card),
         ("stack", stack_card),
         ("stats", stats_card),

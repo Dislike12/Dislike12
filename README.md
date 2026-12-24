@@ -1,14 +1,14 @@
-<!-- Royal Purple profile README. Cards are self-hosted SVG in profile/cards/ with light and dark variants. The Ace of Spades hero intro (header-*.gif, header-*.png) is built by profile/scripts/generate_hero.py; the other cards and this README are built by profile/scripts/generate_cards.py. -->
+<!-- Royal Purple profile README. Cards are self-hosted SVG in profile/cards/ with light and dark variants. The Ace of Spades hero intro (header-*.svg, header-*.png) is built by profile/scripts/generate_cards.py; the other cards and this README are also built by profile/scripts/generate_cards.py. -->
 
 <picture>
   <source media="(max-width: 720px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.png">
   <source media="(max-width: 720px) and (prefers-reduced-motion: reduce)" srcset="profile/cards/header-mobile-light.png">
-  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.gif">
-  <source media="(max-width: 720px)" srcset="profile/cards/header-mobile-light.gif">
+  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="profile/cards/header-mobile-dark.svg">
+  <source media="(max-width: 720px)" srcset="profile/cards/header-mobile-light.svg">
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="profile/cards/header-dark.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="profile/cards/header-light.png">
-  <source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.gif">
-  <img src="profile/cards/header-light.gif" width="100%" alt="Mohd Kaif Shaikh - Ace of Spades portrait card intro, royal purple and gold developer profile banner">
+  <source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.svg">
+  <img src="profile/cards/header-light.svg" width="100%" alt="Mohd Kaif Shaikh - Ace of Spades portrait card intro, royal purple and gold developer profile banner">
 </picture>
 
 <picture>
