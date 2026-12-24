@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Build the animated Ace of Spades hero banner for the Dislike12 profile.
 
-The hero is a self-hosted, finite, cinematic-pacing animation (~16.8s to final
-hold, 19.8s with the 3s hold; the card-back appear and 3D flip are unchanged):
+The hero is a self-hosted, finite, balanced pacing animation (~8.95s to the
+final hold, 10.95s with the 2s hold; the card-back appear and 3D flip are
+unchanged):
 
   * 0.00-1.20s  card back fades in smoothly and holds (unchanged)
   * 1.20-2.70s  3D card flip around the vertical axis (unchanged)
-  * 2.70-5.20s  portrait fades in gradually over 2.5s; sheen sweeps and
+  * 2.70-3.90s  portrait fades in smoothly over 1.2s; sheen sweeps and
                 A(spade) indices appear while halftone detail stays intact
-  * 5.20-6.70s  hold the fully visible portrait (1.5s, card static from here)
-  * 6.70-7.90s  > Hello, I'm types in over 1.2s
-  * 7.90-10.40s KAIF dot-matrix lights letter by letter (K, A, I, F; 2.5s)
-  * 10.40-10.70s short pause after the complete word
-  * 10.70-11.30s full name line reveals
-  * 11.30-12.80s tagline reveals (1.5s)
-  * 12.80-14.30s achievement badge reveals (1.5s)
-  * 14.30-16.80s four skill cards reveal one after another (2.5s total)
-  * 16.80-19.80s final composition hold (3.0s); only the KAIF dots carry a
-                subtle shimmer (17.2-19.6s), then the last frame is held
+  * 3.90-4.40s  hold the fully visible portrait (0.5s, card static from here)
+  * 4.40-4.90s  > Hello, I'm types in over 0.5s
+  * 4.90-6.10s  KAIF dot-matrix lights letter by letter (K, A, I, F; 1.2s)
+  * 6.10-6.45s  full name line reveals (0.35s)
+  * 6.45-7.05s  tagline reveals (0.6s)
+  * 7.05-7.75s  achievement badge reveals (0.7s)
+  * 7.75-8.95s  four skill cards reveal one after another (1.2s total)
+  * 8.95-10.95s final composition hold (2.0s); only the KAIF dots carry a
+                subtle shimmer (9.15-10.75s), then the last frame is held
                 forever (GIF has no loop extension, so browsers play it once
                 and keep the frame)
 
@@ -94,37 +94,34 @@ while _flip_ms[-1] < 2700:
 for _i in range(len(_flip_ms) - 1):
     SCHEDULE.append((round(_flip_ms[_i] / 1000, 3), _flip_ms[_i + 1] - _flip_ms[_i]))
 
-# Scene 3: portrait reveal, 2.70 -> 5.20 (2.5s, 80ms frames; last 100ms).
-for _i in range(31):
-    SCHEDULE.append((round(2.70 + _i * 0.08, 3), 100 if _i == 30 else 80))
-# Hold the fully visible portrait, 5.20 -> 6.70 (1.5s, card static from here).
+# Scene 3: portrait reveal, 2.70 -> 3.90 (1.2s, 80ms frames).
 for _i in range(15):
-    SCHEDULE.append((round(5.20 + _i * 0.10, 3), 100))
-# Scene 4: hello line, 6.70 -> 7.90 (1.2s, 80ms frames).
-for _i in range(15):
-    SCHEDULE.append((round(6.70 + _i * 0.08, 3), 80))
-# Scene 5: KAIF letter by letter, 7.90 -> 10.40 (2.5s, 50ms frames).
-for _i in range(50):
-    SCHEDULE.append((round(7.90 + _i * 0.05, 3), 50))
-# Short pause after the complete word, 10.40 -> 10.70 (0.3s).
-for _i in range(3):
-    SCHEDULE.append((round(10.40 + _i * 0.10, 3), 100))
-# Full name line, 10.70 -> 11.30 (0.6s, 50ms frames).
+    SCHEDULE.append((round(2.70 + _i * 0.08, 3), 80))
+# Hold the fully visible portrait, 3.90 -> 4.40 (0.5s, card static from here).
+for _i in range(5):
+    SCHEDULE.append((round(3.90 + _i * 0.10, 3), 100))
+# Scene 4: hello line, 4.40 -> 4.90 (0.5s, 40ms frames; last 60ms).
 for _i in range(12):
-    SCHEDULE.append((round(10.70 + _i * 0.05, 3), 50))
-# Tagline, 11.30 -> 12.80 (1.5s, 50ms frames).
-for _i in range(30):
-    SCHEDULE.append((round(11.30 + _i * 0.05, 3), 50))
-# Achievement badge, 12.80 -> 14.30 (1.5s, 50ms frames).
-for _i in range(30):
-    SCHEDULE.append((round(12.80 + _i * 0.05, 3), 50))
-# Skill cards, 14.30 -> 16.80 (2.5s, 50ms frames; sequential, no overlap).
-for _i in range(50):
-    SCHEDULE.append((round(14.30 + _i * 0.05, 3), 50))
-# Final hold + KAIF shimmer, 16.80 -> 19.80 (3.0s, 100ms frames).
-for _i in range(30):
-    SCHEDULE.append((round(16.80 + _i * 0.10, 3), 100))
-SCHEDULE.append((19.80, 2000))           # Held final frame (GIF does not loop)
+    SCHEDULE.append((round(4.40 + _i * 0.04, 3), 60 if _i == 11 else 40))
+# Scene 5: KAIF letter by letter, 4.90 -> 6.10 (1.2s, 50ms frames).
+for _i in range(24):
+    SCHEDULE.append((round(4.90 + _i * 0.05, 3), 50))
+# Full name line, 6.10 -> 6.45 (0.35s, 50ms frames).
+for _i in range(7):
+    SCHEDULE.append((round(6.10 + _i * 0.05, 3), 50))
+# Tagline, 6.45 -> 7.05 (0.6s, 50ms frames).
+for _i in range(12):
+    SCHEDULE.append((round(6.45 + _i * 0.05, 3), 50))
+# Achievement badge, 7.05 -> 7.75 (0.7s, 50ms frames).
+for _i in range(14):
+    SCHEDULE.append((round(7.05 + _i * 0.05, 3), 50))
+# Skill cards, 7.75 -> 8.95 (1.2s, 50ms frames; sequential, no overlap).
+for _i in range(24):
+    SCHEDULE.append((round(7.75 + _i * 0.05, 3), 50))
+# Final hold + KAIF shimmer, 8.95 -> 10.95 (2.0s, 100ms frames).
+for _i in range(20):
+    SCHEDULE.append((round(8.95 + _i * 0.10, 3), 100))
+SCHEDULE.append((10.95, 2000))           # Held final frame (GIF does not loop)
 
 # 5x7 LED font for the hero name, same glyphs as the existing cards.
 PIXEL = {
@@ -534,9 +531,9 @@ STAGE_JS = r"""
       const cb = Math.pow(cosAbs, 0.65);
       backShadeOp = shadeFromBrightness(0.68 + 0.32 * cb);
       frontShadeOp = shadeFromBrightness(0.68 + 0.16 * cb);
-    } else if (t > 2.70 && t < 5.20) {
-      // Scene 3 (2.7-5.2s): portrait fades in gradually over 2.5s.
-      frontShadeOp = shadeFromBrightness(0.84 + 0.16 * eios(clamp01((t - 2.70) / 2.50)));
+    } else if (t > 2.70 && t < 3.90) {
+      // Scene 3 (2.7-3.9s): portrait fades in smoothly over 1.2s.
+      frontShadeOp = shadeFromBrightness(0.84 + 0.16 * eios(clamp01((t - 2.70) / 1.20)));
     }
     backShade.style.opacity = backShadeOp.toFixed(3);
     frontShade.style.opacity = frontShadeOp.toFixed(3);
@@ -546,46 +543,46 @@ STAGE_JS = r"""
     shadow.style.opacity = (clamp01(alpha) * CFG.shadowMax).toFixed(3);
     shadow.style.transform = 'scaleX(' + (0.55 + 0.45 * cosAbs).toFixed(3) + ')';
 
-    // Scene 3: slow sheen sweep and A(spade) indices fade in during the 2.5s
-    // portrait reveal (all card motion finishes by 5.20s).
-    const q = clamp01((t - 2.95) / 1.85);
+    // Scene 3: sheen sweep and A(spade) indices fade in during the 1.2s
+    // portrait reveal (all card motion finishes by 3.90s).
+    const q = clamp01((t - 2.85) / 0.80);
     const sheenOp = Math.sin(Math.PI * q) * 0.82;
     sheen.style.opacity = sheenOp.toFixed(3);
     sheen.style.transform = 'skewX(-18deg) translateX(' + lerp(-80, 600, eios(q)).toFixed(2) + 'px)';
-    const idxP = eios(clamp01((t - 3.00) / 1.60));
+    const idxP = eios(clamp01((t - 2.90) / 0.70));
     frontIndices.setAttribute('opacity', idxP.toFixed(3));
 
     // ---------------- right side ----------------
-    // 1. > Hello, I'm (types in over 1.2s after the 1.5s portrait hold)
-    const helloP = clamp01((t - 6.70) / 1.20);
+    // 1. > Hello, I'm (types in over 0.5s after the 0.5s portrait hold)
+    const helloP = clamp01((t - 4.40) / 0.50);
     const nChars = Math.floor(helloP * helloFull.length + 1e-6);
     helloTxt.textContent = helloFull.slice(0, nChars);
-    hello.style.opacity = (t >= 6.70 ? 1 : 0);
-    cursor.style.opacity = (t >= 6.70 && t < 7.90) ? 1 : 0;
+    hello.style.opacity = (t >= 4.40 ? 1 : 0);
+    cursor.style.opacity = (t >= 4.40 && t < 4.90) ? 1 : 0;
 
-    // 2. KAIF dot-matrix: letters light one by one over 2.5s (7.90-10.40s).
-    // K starts at 7.90, then A, I, F every 0.625s; each letter takes 0.60s
-    // including its dot stagger, so letters do not overlap.
+    // 2. KAIF dot-matrix: letters light one by one over 1.2s (4.90-6.10s).
+    // K, A, I, F start every 0.30s; each letter takes about 0.29s including
+    // its dot stagger, so letters are readable and do not overlap.
     for (const d of dust) {
       const col = +d.dataset.col, row = +d.dataset.row;
-      const delay = 7.90 + (col / 26) * 2.10 + row * 0.008;
-      const p = eios(clamp01((t - delay) / 0.34));
+      const delay = 4.90 + (col / 26) * 0.98 + row * 0.003;
+      const p = eios(clamp01((t - delay) / 0.16));
       d.style.opacity = p.toFixed(3);
       d.style.transform = 'scale(' + (0.5 + 0.5 * p).toFixed(3) + ')';
     }
     let cyclePos = -99;
     let shimmer = 0;
-    if (t >= 17.2 && t < 19.6) {
+    if (t >= 9.15 && t < 10.75) {
       shimmer = 1;
-      const cycle = ((t - 17.2) / 0.8) % 1;
+      const cycle = ((t - 9.15) / 0.8) % 1;
       cyclePos = cycle * (CFG.nameCols + 14) - 7;
     }
     for (const d of letters) {
       const col = +d.dataset.col, row = +d.dataset.row;
       const li = Math.floor((col - 2) / 6);
       const localCol = (col - 2) % 6;
-      const delay = 7.90 + li * 0.625 + row * 0.020 + localCol * 0.015;
-      const p = clamp01((t - delay) / 0.42);
+      const delay = 4.90 + li * 0.30 + row * 0.010 + localCol * 0.0075;
+      const p = clamp01((t - delay) / 0.145);
       const show = eoc(p);
       let flash = p > 0 && p < 1 ? Math.sin(Math.PI * p) * 0.85 : 0;
       let glow = 0;
@@ -602,20 +599,20 @@ STAGE_JS = r"""
       d.style.transform = 'scale(' + s.toFixed(3) + ')';
     }
 
-    // 3-5. full name, tagline and achievement badge (10.70-14.30s, sequential)
-    reveal(elFull, t, 10.70, 0.60, 9);
-    reveal(elKicker, t, 11.30, 1.50, 9);
-    reveal(elBadge, t, 12.80, 1.50, 10, 0.99);
-    // 6. four skill cards (14.30-16.80s, 2.5s total; sequential, no overlap)
-    const starts = [14.30, 14.95, 15.60, 16.25];
+    // 3-5. full name, tagline and achievement badge (6.10-7.75s, staggered)
+    reveal(elFull, t, 6.10, 0.35, 9);
+    reveal(elKicker, t, 6.45, 0.60, 9);
+    reveal(elBadge, t, 7.05, 0.70, 10, 0.99);
+    // 6. four skill cards (7.75-8.95s, 1.2s total; sequential, no overlap)
+    const starts = [7.75, 8.05, 8.35, 8.65];
     for (let i = 0; i < elSkills.length; i++) {
-      reveal(elSkills[i], t, starts[i], 0.55, 12);
+      reveal(elSkills[i], t, starts[i], 0.30, 12);
     }
   }
 
   window.renderAt = renderAt;
   const params = new URLSearchParams(location.search);
-  const t0 = parseFloat(params.get('t') || '19.8');
+  const t0 = parseFloat(params.get('t') || '10.95');
   renderAt(t0);
   window.ready = document.fonts.ready.then(() => { renderAt(t0); return true; });
 })();
@@ -987,7 +984,7 @@ def build_variant(variant: str, out_dir: Path, preview_dir: Path | None, keep_fr
             preview_dir.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out_dir / png_name, preview_dir / f"{variant}-final.png")
             shutil.copyfile(out_dir / gif_name, preview_dir / f"{variant}-intro.gif")
-            times = [0.20, 0.65, 1.10, 1.20, 1.60, 1.98, 2.40, 2.70, 3.40, 4.10, 4.80, 5.20, 5.95, 6.70, 7.30, 7.90, 8.30, 8.90, 9.50, 10.10, 10.40, 10.70, 11.30, 12.00, 12.80, 13.50, 14.30, 15.00, 15.70, 16.30, 16.80, 17.80, 18.80, 19.80]
+            times = [0.20, 0.65, 1.10, 1.20, 1.60, 1.98, 2.40, 2.70, 3.00, 3.40, 3.80, 4.10, 4.40, 4.64, 4.84, 5.00, 5.25, 5.55, 5.85, 6.10, 6.25, 6.45, 6.75, 7.05, 7.40, 7.75, 8.05, 8.35, 8.65, 8.95, 9.95, 10.75, 10.95]
             make_contact_sheet(native_frames, SCHEDULE, times, preview_dir / f"{variant}-contact.png")
         if keep_frames is not None:
             keep_frames.mkdir(parents=True, exist_ok=True)
